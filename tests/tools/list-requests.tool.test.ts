@@ -13,7 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SeerrService } from '@/services/seerr/seerr-service.js';
 import { readHeadings } from '../helpers/commonmark.js';
 
-const service = { listRequests: vi.fn(), getMovie: vi.fn(), getTv: vi.fn() };
+const service = {
+  listRequests: vi.fn(),
+  getMovie: vi.fn(),
+  getTv: vi.fn(),
+  getPublicSettings: vi.fn(),
+};
 
 vi.mock('@/config/server-config.js', () => ({
   getServerConfig: () => ({
@@ -124,6 +129,48 @@ describe('seerr_list_requests', () => {
     });
     const text = (listRequestsTool.format!(result)[0] as { text: string }).text;
     expect(text).toContain('**Media 4K:** processing (3)');
+  });
+
+  it('returns each row its own downloads and one flavor for every 6, on both surfaces', async () => {
+    const row = (id: number, media: object) => ({
+      id,
+      type: 'movie',
+      status: 2,
+      createdAt: '2026-06-08T10:50:48.000Z',
+      requestedBy: { id: 1, username: 'mediauser' },
+      media,
+    });
+    service.listRequests.mockResolvedValue({
+      pageInfo: { results: 4 },
+      results: [
+        row(60, {
+          status: 3,
+          downloadStatus: [
+            { title: 'Release-GROUP', downloadId: 'HASH', status: 'paused', size: 8, sizeLeft: 2 },
+          ],
+        }),
+        row(61, { status: 5, downloadStatus: [], downloadStatus4k: [] }),
+        row(62, { status: 6 }),
+        row(63, { status: 1, status4k: 6 }),
+      ],
+    });
+    service.getPublicSettings.mockResolvedValue({ initialized: true });
+    const result = await runToolContract(listRequestsTool, {});
+
+    const { requests } = result.structuredContent as { requests: Array<Record<string, unknown>> };
+    expect(requests.map((r) => r.downloads)).toEqual([
+      [{ status: 'paused', percent: 75, sizeBytes: 8, sizeLeftBytes: 2 }],
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(requests[2]).toMatchObject({ mediaStatus: { raw: 6, label: 'deleted' } });
+    expect(requests[3]).toMatchObject({ mediaStatus4k: { raw: 6, label: 'deleted' } });
+    expect(service.getPublicSettings).toHaveBeenCalledTimes(1);
+    const text = contentText(result);
+    expect(text).toContain('\n**Download:** paused | 75% | 2 bytes left | 8 bytes total\n');
+    expect(text.match(/Download:/g)).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toMatch(/Release-GROUP|HASH/);
   });
 
   it('emits a notice when no requests match', async () => {

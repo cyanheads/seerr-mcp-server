@@ -29,7 +29,7 @@
  * @module services/seerr/errors
  */
 
-import { invalidParams, notFound } from '@cyanheads/mcp-ts-core/errors';
+import { invalidParams, McpError, notFound } from '@cyanheads/mcp-ts-core/errors';
 import { httpErrorFromResponse } from '@cyanheads/mcp-ts-core/utils';
 
 /**
@@ -134,4 +134,20 @@ export async function throwClassifiedSeerrError(
     }),
     { service, captureBody: false },
   );
+}
+
+/**
+ * A classified label for a best-effort read's absorbed failure. `ctx.log` is
+ * dual-sink — every call also reaches the client as `notifications/message` — and a
+ * raw upstream or network message can echo the instance host or a root-folder path,
+ * neither of which passes through the `normalizers.ts` choke point. The classifier's
+ * own reason (or the error's constructor name) carries the diagnostic without the
+ * free text.
+ */
+export function causeOf(error: unknown): string {
+  if (error instanceof McpError) {
+    const reason = (error.data as { reason?: unknown } | undefined)?.reason;
+    return typeof reason === 'string' ? reason : `McpError(${error.code})`;
+  }
+  return error instanceof Error ? error.name : 'unknown';
 }

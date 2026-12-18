@@ -7,13 +7,13 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.2.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/seerr-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/seerr-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.2.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/seerr-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/seerr-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/seerr-mcp-server/releases/latest/download/seerr-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=seerr-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvc2VlcnItbWNwLXNlcnZlciJdLCJlbnYiOnsiU0VFUlJfQkFTRV9VUkwiOiJodHRwOi8vbG9jYWxob3N0OjUwNTUiLCJTRUVSUl9BUElfS0VZIjoieW91ci1hcGkta2V5In19) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22seerr-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fseerr-mcp-server%22%5D%2C%22env%22%3A%7B%22SEERR_BASE_URL%22%3A%22http%3A%2F%2Flocalhost%3A5055%22%2C%22SEERR_API_KEY%22%3A%22your-api-key%22%7D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/seerr-mcp-server/releases/latest/download/seerr-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22seerr-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fseerr-mcp-server%22%5D%2C%22env%22%3A%7B%22SEERR_BASE_URL%22%3A%22http%3A%2F%2Flocalhost%3A5055%22%2C%22SEERR_API_KEY%22%3A%22your-api-key%22%7D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -30,17 +30,17 @@ Request movies and shows through Jellyseerr or Overseerr. Search titles, confirm
 | Tool | Description |
 |:---|:---|
 | `seerr_search_media` | Search movies and TV by title; returns ranked matches with TMDB ID, year, overview, and decoded availability when Jellyseerr already tracks the title. The required first step before requesting. |
-| `seerr_get_media` | Fetch exact movie/show details by TMDB ID + media type to confirm the title before a write; for TV, a per-season summary or one season's episode list. |
-| `seerr_list_requests` | List recent requests with status/type/requester filters; echoes the applied filters and decodes every numeric status. Titles are opt-in via `includeTitles`. |
+| `seerr_get_media` | Fetch exact movie/show details by TMDB ID + media type to confirm the title before a write, with download progress when it is queued; for TV, a per-season summary or one season's episode list. |
+| `seerr_list_requests` | List recent requests and any download progress with status/type/requester filters; echoes the applied filters and decodes every numeric status. Titles are opt-in via `includeTitles`. |
 | `seerr_request_media` | **Guarded write.** Previews the request payload by default (`mode: preview`); creates the request only on `mode: request`, and only after an accepted confirmation. |
-| `seerr_request_status` | Fetch one request by ID — title, decoded request + media availability (incl. 4K), requester, routing summary, and a state-tuned next-step hint. |
+| `seerr_request_status` | Fetch one request by ID — title, decoded request + media availability (incl. 4K), download progress, requester, routing summary, and a state-tuned next-step hint. |
 | `seerr_service_options` | Summarize configured Radarr/Sonarr services, default quality profiles, and instance capability flags (4K, partial requests, specials, media server). Filesystem paths redacted unless `includePaths`. |
 
 ### Resources
 
 | Resource | Description |
 |:---|:---|
-| `seerr://request/{requestId}` | Read-once summary of one request — decoded status, media availability, requester, and routing. Mirrors `seerr_request_status`. |
+| `seerr://request/{requestId}` | Read-once summary of one request — decoded status, media availability, download progress, requester, and routing. Mirrors `seerr_request_status`. |
 
 All request data is also reachable via tools — request enumeration is the job of `seerr_list_requests` (the tool-only access path).
 
@@ -48,7 +48,7 @@ All request data is also reachable via tools — request enumeration is the job 
 
 | Skill | Description |
 |:---|:---|
-| [`seerr-guide`](skills/seerr-guide/SKILL.md) | Gates for reading availability and request state (regular vs 4K tracks, what `openRequest` reports), requesting seasons and Specials, who owns server-made requests, the confirmation round, and what a refused submit means. Served as `skill://seerr-guide/SKILL.md`. |
+| [`seerr-guide`](skills/seerr-guide/SKILL.md) | Gates for reading availability and request state (regular vs 4K tracks, what `openRequest` reports, what `downloads` can't show), requesting seasons and Specials, who owns server-made requests, the confirmation round, and what a refused submit means. Served as `skill://seerr-guide/SKILL.md`. |
 
 ## Capability reference
 
@@ -63,6 +63,7 @@ All request data is also reachable via tools — request enumeration is the job 
 ### `seerr_get_media` <sub>tool</sub>
 
 - Availability plus the title's latest request, at any quality and in any state; read its status and `is4k` before treating it as a duplicate
+- `downloads` and `downloads4k` carry the state, percent, size, and time left of what Radarr/Sonarr has queued for the title, as Seerr last read it (about once a minute). A season pack is one entry listing its episodes. Both are omitted when Seerr shows nothing, which doesn't prove nothing is downloading: Seerr reads only the first 10 queue records of each service, and every episode of a pack is one of them.
 - TV: omit `seasonNumber` for a per-season summary, or pass one to fetch that season's episode list (season 0 is Specials)
 - A TMDB ID that doesn't resolve surfaces as a typed `media_not_found` with a search-recovery hint, and a season the show doesn't have as `season_not_found` with a hint to list the show's seasons and retry (Jellyseerr's raw HTTP 500 is classified in the service layer)
 
@@ -72,7 +73,7 @@ All request data is also reachable via tools — request enumeration is the job 
 
 - Filter by lifecycle `filter`, `mediaType`, and `requestedById`; sort by `added` or `modified`, ascending or descending. `take` is 1–100, default 20; `skip` selects the offset.
 - Version limits: `sortDirection: asc` needs Seerr or Jellyseerr 2.2+, and `mediaType` `movie` or `tv` needs Seerr or Jellyseerr 2.6+. An instance that rejects the query returns `unsupported_filter` with a recovery hint.
-- Returns decoded statuses, requester `{ id, displayName }`, and an enrichment trailer with applied filters.
+- Returns decoded statuses, `downloads` / `downloads4k`, requester `{ id, displayName }`, and an enrichment trailer with applied filters.
 - `includeTitles: true` joins media titles once per distinct title (default off); unresolved rows retain their data and are disclosed in the notice.
 
 ---
@@ -81,7 +82,7 @@ All request data is also reachable via tools — request enumeration is the job 
 
 - **Guarded write.** `mode: preview` (default) returns the resolved title and exact `POST /request` payload without writing. `mode: request` asks for confirmation bound to the same caller, title and payload; declined, cancelled or invalid answers return `request_cancelled`.
 - TV requests require `seasons: "all"` (every numbered season, never season 0) or a list such as `[1, 2]`; season 0 (Specials) must be listed explicitly and requires special episodes to be enabled. Instance capability checks run before any POST.
-- The title's latest request, at any quality and in any state, appears as `existingRequest`. A same-quality duplicate returns `duplicate_request` (with `existingRequestId` when the blocker is a movie's first request at that quality); a request whose seasons are all already requested or available (or, for `"all"` on Seerr 3.5+, have no episodes listed yet) creates nothing and returns `no_seasons_available`.
+- The title's latest request, at any quality and in any state, appears as `existingRequest`. A same-quality duplicate returns `duplicate_request` (with `existingRequestId` when the blocker can be named: a movie's first request at that quality, or an auto-request already held by the API key's account, which for TV blocks every season); a request whose seasons are all already requested or available (or, for `"all"` on Seerr 3.5+, have no episodes listed yet) creates nothing and returns `no_seasons_available`.
 - Optional routing overrides: `serverId`, `profileId`, `rootFolder`, `languageProfileId`. Omit them to use Jellyseerr's defaults.
 
 ---
@@ -89,7 +90,7 @@ All request data is also reachable via tools — request enumeration is the job 
 ### `seerr_request_status` <sub>tool</sub>
 
 - Accepts `requestId` from `seerr_request_media`'s `created.requestId` or `seerr_list_requests`. A missing request returns `request_not_found`.
-- Returns decoded `requestStatus`, `mediaStatus` / `mediaStatus4k`, requester `{ id, displayName }`, routing (`serverId`, `profileName`, `is4k`), and `stateGuidance`.
+- Returns decoded `requestStatus`, `mediaStatus` / `mediaStatus4k`, `downloads` / `downloads4k`, requester `{ id, displayName }`, routing (`serverId`, `profileName`, `is4k`), and `stateGuidance`.
 - Joins `title` on each call; it is absent when no `tmdbId` exists or the lookup fails.
 
 ---
@@ -117,7 +118,7 @@ Seerr-specific:
 
 - Read + guarded-request only — admin-scope endpoints (approve/decline, retry, edit/delete, media/file deletion, user/settings/sync) are excluded by design, not by API limitation
 - PII/infra redaction centralized in one normalizer choke point — requesters project to `{ id, displayName }`; operator email, Plex/Jellyfin tokens, and `serviceUrl` never reach output; filesystem paths are opt-in via `includePaths`
-- Status decoding centralized in one helper — request and media statuses (including the separate 4K availability) decode to `{ raw, label }` everywhere, forward-compatible with new Jellyseerr status codes
+- Status decoding centralized in one helper — request and media statuses (including the separate 4K availability) decode to `{ raw, label }` everywhere, forward-compatible with new Jellyseerr status codes. Media status 6 is `blocklisted` on Seerr and Jellyseerr and `deleted` on Overseerr; it reads `blocklisted_or_deleted` when the instance's settings can't say which one is answering
 - Capability validation against cached instance settings catches most bad requests before they reach the API
 - A short-TTL settings cache avoids a round-trip on every preview
 
@@ -128,38 +129,21 @@ Agent-friendly output:
 
 ## Getting started
 
-Add the following to your MCP client configuration file, pointing `SEERR_BASE_URL` at your own Jellyseerr or Overseerr instance and supplying its API key.
+Add it to Claude Code:
 
-```json
-{
-  "mcpServers": {
-    "seerr-mcp-server": {
-      "type": "stdio",
-      "command": "bunx",
-      "args": ["@cyanheads/seerr-mcp-server@latest"],
-      "env": {
-        "MCP_TRANSPORT_TYPE": "stdio",
-        "MCP_LOG_LEVEL": "info",
-        "SEERR_BASE_URL": "http://localhost:5055",
-        "SEERR_API_KEY": "your-api-key"
-      }
-    }
-  }
-}
+```sh
+claude mcp add seerr-mcp-server -e SEERR_BASE_URL=http://localhost:5055 -e SEERR_API_KEY=your-api-key -- npx -y @cyanheads/seerr-mcp-server
 ```
 
-Or with npx (no Bun required):
+For other clients, add this to the MCP config file:
 
 ```json
 {
   "mcpServers": {
     "seerr-mcp-server": {
-      "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@cyanheads/seerr-mcp-server@latest"],
+      "args": ["-y", "@cyanheads/seerr-mcp-server"],
       "env": {
-        "MCP_TRANSPORT_TYPE": "stdio",
-        "MCP_LOG_LEVEL": "info",
         "SEERR_BASE_URL": "http://localhost:5055",
         "SEERR_API_KEY": "your-api-key"
       }
@@ -168,44 +152,7 @@ Or with npx (no Bun required):
 }
 ```
 
-For Streamable HTTP, set the transport and start the server:
-
-```sh
-MCP_TRANSPORT_TYPE=http MCP_HTTP_PORT=3010 SEERR_BASE_URL=http://localhost:5055 SEERR_API_KEY=your-api-key bun run start:http
-# Server listens at http://localhost:3010/mcp
-```
-
-### Prerequisites
-
-- [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
-- A running Jellyseerr or Overseerr instance, and its API key (Settings → General → API Key).
-
-### Installation
-
-1. **Clone the repository:**
-
-```sh
-git clone https://github.com/cyanheads/seerr-mcp-server.git
-```
-
-2. **Navigate into the directory:**
-
-```sh
-cd seerr-mcp-server
-```
-
-3. **Install dependencies:**
-
-```sh
-bun install
-```
-
-4. **Configure environment:**
-
-```sh
-cp .env.example .env
-# edit .env — set SEERR_BASE_URL and SEERR_API_KEY
-```
+Point `SEERR_BASE_URL` at your own Jellyseerr or Overseerr instance; its API key is under Settings → General → API Key. For Docker or a source build, see [Running the server](#running-the-server).
 
 ## Configuration
 
@@ -220,20 +167,37 @@ All configuration is validated at startup via Zod schemas in `src/config/server-
 | `MCP_HTTP_PORT` | Port for the HTTP server. | `3010` |
 | `MCP_AUTH_MODE` | Auth mode: `none`, `jwt`, or `oauth`. | `none` |
 | `MCP_LOG_LEVEL` | Log level (RFC 5424). | `info` |
-| `LOGS_DIR` | Directory for log files (Node.js only). | `<project-root>/logs` |
+| `LOGS_DIR` | Directory for log files (Node.js only). A relative path resolves against the application root, which for an installed server is the server package's own directory. | `<app-root>/logs` |
 | `STORAGE_PROVIDER_TYPE` | Storage backend. | `in-memory` |
 | `MCP_SESSION_MODE` | HTTP session mode; must resolve to stateful for confirmation rounds. The example and Docker image set stateful; an unset value uses auto, resolving to stateful. Explicit stateless fails startup. | `auto` |
 | `MCP_REQUEST_STATE_KEY` | Optional key of at least 32 bytes, shared across instances, that seals consent record IDs. | — |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP base for traces and metrics; signal-specific endpoints override it. | — |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Opt-in log export endpoint; the base endpoint never enables logs. | — |
 | `LOG_TOOL_FAILURE_PAYLOADS` | Opt-in failed-call arguments/result logging; redaction matches key names, so secrets in free-form values can remain. | `false` |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
 
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`, and `DO_NOT_TRACK` is respected: any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown: tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
+
 ## Running the server
 
 ### Local development
+
+Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+
+- **Clone and install:**
+
+  ```sh
+  git clone https://github.com/cyanheads/seerr-mcp-server.git
+  cd seerr-mcp-server && bun install
+  cp .env.example .env   # set SEERR_BASE_URL and SEERR_API_KEY
+  ```
 
 - **Build and run:**
 
@@ -243,7 +207,7 @@ See [`.env.example`](./.env.example) for the full list of optional overrides.
 
   # Run the built server
   bun run start:stdio
-  # or
+  # or, serving http://localhost:3010/mcp
   bun run start:http
   ```
 
@@ -276,7 +240,7 @@ The Dockerfile defaults to HTTP transport, stateful session mode, and logs to `/
 | `src/config` | Server-specific environment variable parsing and validation with Zod. |
 | `src/mcp-server/tools` | Tool definitions (`*.tool.ts`). |
 | `src/mcp-server/resources` | Resource definitions (`*.resource.ts`). |
-| `src/services/seerr` | Jellyseerr API client, status decoders, and the PII/infra redaction normalizers. |
+| `src/services/seerr` | Jellyseerr API client, status decoders, download progress, and the PII/infra redaction normalizers. |
 | `skills/` | Published Agent Skills, served over MCP as `skill://` resources. |
 | `tests/` | Unit and integration tests mirroring `src/`. |
 

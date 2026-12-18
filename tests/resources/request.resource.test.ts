@@ -11,7 +11,12 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const service = { getRequest: vi.fn(), getMovie: vi.fn(), getTv: vi.fn() };
+const service = {
+  getRequest: vi.fn(),
+  getMovie: vi.fn(),
+  getTv: vi.fn(),
+  getPublicSettings: vi.fn(),
+};
 
 vi.mock('@/services/seerr/seerr-service.js', () => ({ getSeerrService: () => service }));
 
@@ -54,7 +59,7 @@ describe('seerr://request/{requestId} resource', () => {
     expect(JSON.stringify(result)).not.toContain('leak@example.com');
   });
 
-  it('derives 4K guidance from status4k, matching seerr_request_status', async () => {
+  it('derives 4K guidance, downloads, and the flavored 6, matching seerr_request_status', async () => {
     service.getRequest.mockResolvedValue({
       id: 47,
       type: 'movie',
@@ -63,8 +68,14 @@ describe('seerr://request/{requestId} resource', () => {
       createdAt: '2026-06-08T10:50:48.000Z',
       updatedAt: '2026-06-08T10:50:48.000Z',
       requestedBy: { id: 1, username: 'mediauser' },
-      media: { tmdbId: 1275779, status: 1, status4k: 3 },
+      media: {
+        tmdbId: 1275779,
+        status: 6,
+        status4k: 3,
+        downloadStatus4k: [{ downloadId: 'x', title: 'Release-GROUP', status: 'downloading' }],
+      },
     });
+    service.getPublicSettings.mockResolvedValue({ initialized: true });
     const ctx = createMockContext({
       tenantId: 'test',
       errors: seerrRequestResource.errors,
@@ -75,10 +86,13 @@ describe('seerr://request/{requestId} resource', () => {
 
     expect(result).toMatchObject({
       is4k: true,
-      mediaStatus: { raw: 1, label: 'unknown' },
+      mediaStatus: { raw: 6, label: 'deleted' },
       mediaStatus4k: { raw: 3, label: 'processing' },
+      downloads4k: [{ status: 'downloading' }],
     });
-    expect(result.stateGuidance).toContain('downloading');
+    expect(result.stateGuidance).toContain('downloads4k shows the state and progress');
+    expect(seerrRequestResource.output!.parse(result)).toEqual(result);
+    expect(JSON.stringify(result)).not.toContain('Release-GROUP');
   });
 
   it('joins the title on every read — a resource has no flag to gate on', async () => {

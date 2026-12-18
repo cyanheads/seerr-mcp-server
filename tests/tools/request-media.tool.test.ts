@@ -631,7 +631,10 @@ const contract = (input: ReturnType<typeof requestMovieInput>, ctx: unknown) =>
   );
 
 describe('seerr_request_media — how Seerr answers the POST', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service.getPublicSettings.mockResolvedValue(settings);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     live = undefined;
@@ -717,7 +720,8 @@ describe('seerr_request_media — how Seerr answers the POST', () => {
   /**
    * Seerr's check, mirrored: a movie 409 blocks on the title's first request at that
    * quality (lowest id) while it is pending, approved, or failed. Every other 409 —
-   * every TV one — comes from the same-user auto-request rule, which names nothing here.
+   * every TV one — comes from the same-user auto-request rule, and a request that is
+   * neither is never named.
    */
   it('names no request for a TV 409, even beside an approved same-quality request', async () => {
     fakeSeerr(conflict, { tv: tvWithRequests });
@@ -744,6 +748,47 @@ describe('seerr_request_media — how Seerr answers the POST', () => {
     expect(text).toContain('a non-4K request for this title already exists');
     expect(text).toContain('seerr_get_media');
     expect(text).not.toContain('#70');
+  });
+
+  it("names user 1's auto-request behind a TV 409 on both result surfaces", async () => {
+    fakeSeerr(conflict, {
+      tv: {
+        ...tv,
+        mediaInfo: {
+          status: 4,
+          requests: [
+            // The latest request is another user's; the recovery used to lead there.
+            {
+              id: 72,
+              status: 2,
+              is4k: false,
+              createdAt: '2026-03-01T00:00:00.000Z',
+              requestedBy: { id: 4, username: 'viewer' },
+            },
+            {
+              id: 71,
+              status: 5,
+              is4k: false,
+              isAutoRequest: true,
+              createdAt: '2026-01-01T00:00:00.000Z',
+              requestedBy: { id: 1, username: 'owner' },
+            },
+          ],
+        },
+      },
+    });
+    const ctx = await roundTwo(accepted, requestTvInput());
+    const result = await contract(requestTvInput(), ctx);
+
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: 'Seerr refused the request: non-4K request #71 for this title already exists.',
+        data: { reason: 'duplicate_request', existingRequestId: 71 },
+      },
+    });
+    const text = JSON.stringify(result.content);
+    expect(text).toContain('#71');
+    expect(text).not.toContain('#72');
   });
 
   it('names the lowest-id same-quality movie request, whatever its array position or createdAt', async () => {
@@ -874,6 +919,22 @@ describe('seerr_request_media — how Seerr answers the POST', () => {
       mediaStatus: { raw: 3, label: 'processing' },
     });
     expect(result.existingRequest).toMatchObject({ requestId: 46 });
+  });
+
+  /** `settings` here carries neither flavor field, so each case states its own. */
+  it.each([
+    ['Overseerr', { initialized: true }, 'deleted'],
+    ['Seerr', { initialized: true, mediaServerType: 1 }, 'blocklisted'],
+  ])('decodes a created media status of 6 on %s', async (_flavor, flavored, label) => {
+    service.getPublicSettings.mockResolvedValue({ ...settings, ...flavored });
+    service.createRequest.mockResolvedValueOnce({ id: 601, status: 2, media: { status: 6 } });
+    const ctx = await roundTwo(accepted);
+    const result = await contract(requestMovieInput(), ctx);
+
+    expect(result.structuredContent).toMatchObject({
+      created: { requestId: 601, mediaStatus: { raw: 6, label } },
+    });
+    expect(JSON.stringify(result.content)).toContain(`media ${label} (6)`);
   });
 
   it('never reports created for a 2xx answer without a numeric id', async () => {

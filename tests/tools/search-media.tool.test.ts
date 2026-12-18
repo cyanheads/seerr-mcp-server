@@ -14,7 +14,7 @@ import MarkdownIt from 'markdown-it';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readBlocks, readHeadings } from '../helpers/commonmark.js';
 
-const service = { search: vi.fn() };
+const service = { search: vi.fn(), getPublicSettings: vi.fn() };
 
 vi.mock('@/services/seerr/seerr-service.js', () => ({ getSeerrService: () => service }));
 
@@ -110,6 +110,40 @@ describe('seerr_search_media', () => {
       status4k: { raw: 3, label: 'processing' },
     });
     expect(JSON.stringify(result)).not.toContain('203.0.113.10');
+  });
+
+  it('decodes a 6 by flavor and returns no downloads', async () => {
+    service.search.mockResolvedValue({
+      totalResults: 1,
+      results: [
+        {
+          id: 550,
+          mediaType: 'movie',
+          title: 'Fight Club',
+          mediaInfo: { status: 6, downloadStatus: [{ status: 'downloading' }] },
+        },
+      ],
+    });
+    service.getPublicSettings.mockResolvedValue({ initialized: true });
+    const result = await runToolContract(searchMediaTool, { query: 'Fight Club' });
+
+    expect(result.structuredContent).toMatchObject({
+      results: [{ availability: { status: { raw: 6, label: 'deleted' } } }],
+    });
+    expect((result.content[0] as { text: string }).text).toContain('**Availability:** deleted (6)');
+    expect(JSON.stringify(result)).not.toContain('downloading');
+  });
+
+  it('reads no settings for a 6 the limit cut off the page', async () => {
+    service.search.mockResolvedValue({
+      totalResults: 2,
+      results: [
+        { id: 1, mediaType: 'movie', title: 'Kept', mediaInfo: { status: 5 } },
+        { id: 2, mediaType: 'movie', title: 'Cut', mediaInfo: { status: 6 } },
+      ],
+    });
+    await runToolContract(searchMediaTool, { query: 'x', limit: 1 });
+    expect(service.getPublicSettings).not.toHaveBeenCalled();
   });
 
   describe('totalCount', () => {

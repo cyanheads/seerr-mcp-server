@@ -15,6 +15,8 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { escapeMarkdownHeading } from '@/mcp-server/tools/escape-markdown-heading.js';
+import { downloadFields, downloadLines } from '@/services/seerr/downloads.js';
+import { resolveFlavor } from '@/services/seerr/flavor.js';
 import { projectRequestDetail } from '@/services/seerr/normalizers.js';
 import { getSeerrService } from '@/services/seerr/seerr-service.js';
 import { StatusRef, statusText } from '@/services/seerr/status.js';
@@ -23,7 +25,7 @@ import { hydrateRequestTitle } from '@/services/seerr/titles.js';
 export const requestStatusTool = tool('seerr_request_status', {
   title: 'seerr-mcp-server: request status',
   description:
-    'Fetch one media request by ID and return its decoded request status, decoded media availability (including 4K), requester, a routing summary, and a next-step hint tuned to the current state. Get the requestId from seerr_request_media (created.requestId) or seerr_list_requests.',
+    'Fetch one media request by ID and return its decoded request status, decoded media availability (including 4K), download progress while Radarr/Sonarr has the title queued, requester, a routing summary, and a next-step hint tuned to the current state. Get the requestId from seerr_request_media (created.requestId) or seerr_list_requests.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     requestId: z
@@ -49,6 +51,7 @@ export const requestStatusTool = tool('seerr_request_status', {
     mediaStatus4k: StatusRef.optional().describe(
       'Decoded 4K availability {raw,label} when applicable.',
     ),
+    ...downloadFields,
     is4k: z.boolean().describe('Whether this is a 4K request.'),
     seasons: z.array(z.number()).optional().describe('Requested season numbers (TV).'),
     requestedBy: z
@@ -90,7 +93,8 @@ export const requestStatusTool = tool('seerr_request_status', {
   async handler(input, ctx) {
     const seerr = getSeerrService();
     const raw = await seerr.getRequest(input.requestId, ctx);
-    const detail = await hydrateRequestTitle(projectRequestDetail(raw), seerr, ctx);
+    const flavor = await resolveFlavor([raw.media], seerr, ctx);
+    const detail = await hydrateRequestTitle(projectRequestDetail(raw, flavor), seerr, ctx);
     ctx.log.info('Seerr request status fetched', {
       requestId: input.requestId,
       status: detail.requestStatus.label,
@@ -110,6 +114,7 @@ export const requestStatusTool = tool('seerr_request_status', {
     if (result.mediaStatus) status.push(`**Media:** ${statusText(result.mediaStatus)}`);
     if (result.mediaStatus4k) status.push(`**Media 4K:** ${statusText(result.mediaStatus4k)}`);
     lines.push(status.join(' | '));
+    lines.push(...downloadLines(result));
 
     lines.push(
       `**Requested by:** ${escapeMarkdownInline(result.requestedBy.displayName)} (id ${result.requestedBy.id})`,

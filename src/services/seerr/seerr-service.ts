@@ -76,18 +76,19 @@ function buildQuery(params: Record<string, string | number | undefined>): string
 }
 
 /**
- * Per-call overrides for the media-detail reads (`getMovie` / `getTv`). Both are
- * called on a required path (`seerr_get_media`, where the detail IS the answer)
- * and on a best-effort path (the title join), whose failure is absorbed — so the
- * retry budget has to be the caller's choice rather than one fixed policy.
+ * Per-call overrides for the reads that serve both a required path and a best-effort
+ * one whose failure is absorbed: `getMovie` / `getTv` (`seerr_get_media`, where the
+ * detail IS the answer, and the title join) and `getPublicSettings` (request
+ * validation, and the flavor lookup). The retry budget has to be the caller's choice
+ * rather than one fixed policy.
  */
-export interface DetailReadOptions {
+export interface ReadOptions {
   /** Retry budget for this call. Omit for the framework default; `0` = single attempt. */
   maxRetries?: number;
 }
 
 /** Options for a single Seerr request. */
-interface RequestOptions extends DetailReadOptions {
+interface RequestOptions extends ReadOptions {
   /** Retry backoff base (ms). LAN instance recovers fast; default 300. */
   baseDelayMs?: number;
   /** JSON body for POST. */
@@ -142,7 +143,7 @@ export class SeerrService {
   }
 
   /** `GET /movie/{id}` — movie detail. 500 "Unable to retrieve movie." → media_not_found. */
-  getMovie(tmdbId: number, ctx: Context, options: DetailReadOptions = {}): Promise<RawMovieDetail> {
+  getMovie(tmdbId: number, ctx: Context, options: ReadOptions = {}): Promise<RawMovieDetail> {
     return this.request<RawMovieDetail>(`/movie/${tmdbId}`, ctx, {
       endpoint: 'media',
       ...options,
@@ -150,7 +151,7 @@ export class SeerrService {
   }
 
   /** `GET /tv/{id}` — TV detail. */
-  getTv(tmdbId: number, ctx: Context, options: DetailReadOptions = {}): Promise<RawTvDetail> {
+  getTv(tmdbId: number, ctx: Context, options: ReadOptions = {}): Promise<RawTvDetail> {
     return this.request<RawTvDetail>(`/tv/${tmdbId}`, ctx, { endpoint: 'media', ...options });
   }
 
@@ -263,19 +264,20 @@ export class SeerrService {
   }
 
   /**
-   * `GET /settings/public` — capability flags. Cached in `ctx.state` with a short
-   * TTL: capability checks read it on most calls (preview validation, search/get
-   * 4K decoding) but instance config changes rarely. Cache failures are non-fatal.
+   * `GET /settings/public` — capability flags and the fields that tell the flavors
+   * apart. Cached in `ctx.state` with a short TTL: request validation, service options,
+   * and decoding a media status of 6 all read it, but instance config changes rarely.
+   * Cache failures are non-fatal.
    */
   async getPublicSettings(
     ctx: Context,
-    options: { forceRefresh?: boolean } = {},
+    { forceRefresh, ...read }: ReadOptions & { forceRefresh?: boolean } = {},
   ): Promise<RawPublicSettings> {
-    if (!options.forceRefresh) {
+    if (!forceRefresh) {
       const cached = await ctx.state.get<RawPublicSettings>(SETTINGS_CACHE_KEY).catch(() => null);
       if (cached) return cached;
     }
-    const settings = await this.request<RawPublicSettings>('/settings/public', ctx);
+    const settings = await this.request<RawPublicSettings>('/settings/public', ctx, read);
     await ctx.state
       .set(SETTINGS_CACHE_KEY, settings, { ttl: SETTINGS_CACHE_TTL_SECONDS })
       .catch(() => {});

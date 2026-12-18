@@ -8,6 +8,8 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
+import { FLAVORED_MEDIA_STATUS, flavorOf, type SeerrFlavor } from './flavor.js';
+import type { RawPublicSettings } from './types.js';
 
 /**
  * Shared Zod shape for a decoded status. Reused across every tool output and the
@@ -37,10 +39,10 @@ const REQUEST_STATUS_LABELS: Record<number, string> = {
 };
 
 /**
- * `MediaInfo.status` / `MediaInfo.status4k` codes (availability lifecycle). Matches
- * Jellyseerr/Seerr's `MediaStatus` enum: 6 is `blocklisted` and 7 is `deleted`
- * (BLOCKLISTED was inserted at 6, shifting DELETED to 7) — mapping 6 to `deleted`
- * mislabels a blocklisted item and leaves an actually-deleted item `unrecognized`.
+ * `MediaInfo.status` / `MediaInfo.status4k` codes (availability lifecycle) that read
+ * the same on every flavor. 6 is missing on purpose: Jellyseerr/Seerr inserted
+ * `BLOCKLISTED` there and moved `DELETED` to 7, while Overseerr's enum ends at
+ * `DELETED = 6`. {@link FLAVORED_SIX_LABELS} decodes it.
  */
 const MEDIA_STATUS_LABELS: Record<number, string> = {
   1: 'unknown',
@@ -48,8 +50,13 @@ const MEDIA_STATUS_LABELS: Record<number, string> = {
   3: 'processing',
   4: 'partially_available',
   5: 'available',
-  6: 'blocklisted',
   7: 'deleted',
+};
+
+/** What a `MediaStatus` of 6 means on each flavor. */
+const FLAVORED_SIX_LABELS: Record<SeerrFlavor, string> = {
+  seerr: 'blocklisted',
+  overseerr: 'deleted',
 };
 
 /** `mediaServerType` setting codes. */
@@ -64,14 +71,25 @@ export function decodeRequestStatus(raw: number): DecodedStatus {
   return { raw, label: REQUEST_STATUS_LABELS[raw] ?? 'unrecognized' };
 }
 
-/** Decode a `MediaInfo.status` / `status4k` numeric code to `{ raw, label }`. */
-export function decodeMediaStatus(raw: number): DecodedStatus {
+/**
+ * Decode a `MediaInfo.status` / `status4k` numeric code to `{ raw, label }`. `flavor`
+ * matters for code 6 alone (`resolveFlavor` finds it); without one, 6 decodes to
+ * `blocklisted_or_deleted` rather than a guess.
+ */
+export function decodeMediaStatus(raw: number, flavor?: SeerrFlavor): DecodedStatus {
+  if (raw === FLAVORED_MEDIA_STATUS) {
+    return { raw, label: flavor ? FLAVORED_SIX_LABELS[flavor] : 'blocklisted_or_deleted' };
+  }
   return { raw, label: MEDIA_STATUS_LABELS[raw] ?? 'unrecognized' };
 }
 
-/** Decode a `mediaServerType` setting code to its label (plex | jellyfin | emby | unrecognized). */
-export function decodeMediaServer(raw: number): string {
-  return MEDIA_SERVER_LABELS[raw] ?? 'unrecognized';
+/**
+ * The media server `/settings/public` describes (plex | jellyfin | emby |
+ * unrecognized). Overseerr sends no `mediaServerType` because it supports only Plex.
+ */
+export function decodeMediaServer(settings: RawPublicSettings): string {
+  if (flavorOf(settings) === 'overseerr') return 'plex';
+  return MEDIA_SERVER_LABELS[settings.mediaServerType ?? 0] ?? 'unrecognized';
 }
 
 /** Render a decoded status for `format()` output as `label (raw)` — surfaces both halves so format-parity holds. */

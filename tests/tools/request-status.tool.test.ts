@@ -2,6 +2,7 @@
  * @fileoverview Tests for seerr_request_status. Headline: track one request — decoded
  * request + media status, redacted requester, routing (no paths), and a state-tuned
  * hint. Covers: full projection, profileName-null routing, stateGuidance derivation,
+ * download progress on both surfaces, a media status of 6 decoded by flavor,
  * modifiedBy redaction, unflagged title hydration (and its degrade modes), the
  * title heading read back through a CommonMark parse, and the request_not_found
  * contract bubbling.
@@ -9,11 +10,16 @@
  */
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readHeadings } from '../helpers/commonmark.js';
+import { readBlocks, readHeadings } from '../helpers/commonmark.js';
 
-const service = { getRequest: vi.fn(), getMovie: vi.fn(), getTv: vi.fn() };
+const service = {
+  getRequest: vi.fn(),
+  getMovie: vi.fn(),
+  getTv: vi.fn(),
+  getPublicSettings: vi.fn(),
+};
 
 vi.mock('@/services/seerr/seerr-service.js', () => ({ getSeerrService: () => service }));
 
@@ -60,19 +66,85 @@ describe('seerr_request_status', () => {
     expect(json).not.toContain('SECRET-TOKEN');
   });
 
-  it('derives a downloading hint for an approved request whose media is processing', async () => {
+  it('returns download progress for an approved request on both result surfaces', async () => {
     service.getRequest.mockResolvedValue({
       id: 50,
       type: 'movie',
       status: 2,
-      media: { tmdbId: 1, status: 3 },
+      media: {
+        tmdbId: 1,
+        status: 3,
+        downloadStatus: [
+          {
+            externalId: 222,
+            estimatedCompletionTime: '2026-12-18T11:18:56.000Z',
+            size: 6474029536,
+            sizeLeft: 1430241280,
+            status: 'downloading',
+            timeLeft: '00:02:56',
+            title: 'Some.Release.Name-GROUP',
+            downloadId: 'CLIENTHASH',
+          },
+        ],
+        downloadStatus4k: [],
+      },
     });
-    const ctx = createMockContext({ tenantId: 'test', errors: requestStatusTool.errors });
-    const result = await requestStatusTool.handler(
-      requestStatusTool.input.parse({ requestId: 50 }),
-      ctx,
+    const result = await runToolContract(requestStatusTool, { requestId: 50 });
+
+    expect(result.structuredContent).toMatchObject({
+      downloads: [
+        {
+          status: 'downloading',
+          percent: 77.9,
+          sizeBytes: 6474029536,
+          sizeLeftBytes: 1430241280,
+          timeLeft: '00:02:56',
+          estimatedCompletionTime: '2026-12-18T11:18:56.000Z',
+        },
+      ],
+      stateGuidance:
+        'Approved, and Radarr/Sonarr has this title in its queue. downloads shows the state and progress.',
+    });
+    expect(result.structuredContent).not.toHaveProperty('downloads4k');
+    // Its own line of the facts paragraph: the requester line after it is not absorbed.
+    const blocks = readBlocks((result.content[0] as { text: string }).text);
+    expect(blocks).not.toContain('bullet_list_open');
+    expect(blocks.join('\n')).toContain(
+      '\n⟨strong⟩Download:⟨/strong⟩ downloading | 77.9% | 1430241280 bytes left | 6474029536 bytes total | time left 00:02:56 | estimated finish 2026-12-18T11:18:56.000Z\n⟨strong⟩Requested by:⟨/strong⟩',
     );
-    expect(result.stateGuidance).toContain('downloading');
+    const json = JSON.stringify(result);
+    for (const dropped of ['Some.Release.Name-GROUP', 'CLIENTHASH', '222']) {
+      expect(json).not.toContain(dropped);
+    }
+  });
+
+  it('says an approved request with an empty queue is normal, without claiming a download', async () => {
+    service.getRequest.mockResolvedValue({
+      id: 50,
+      type: 'movie',
+      status: 2,
+      media: { tmdbId: 1, status: 3, downloadStatus: [], downloadStatus4k: [] },
+    });
+    const result = await runToolContract(requestStatusTool, { requestId: 50 });
+
+    expect(result.structuredContent).not.toHaveProperty('downloads');
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('> Approved. Seerr shows no download for this request, which is normal');
+    expect(text).not.toContain('downloading');
+  });
+
+  it('decodes a media status of 6 by the flavor the settings establish', async () => {
+    service.getRequest.mockResolvedValue({
+      id: 56,
+      type: 'movie',
+      status: 5,
+      media: { status: 6 },
+    });
+    service.getPublicSettings.mockResolvedValue({ initialized: true });
+    const result = await runToolContract(requestStatusTool, { requestId: 56 });
+
+    expect(result.structuredContent).toMatchObject({ mediaStatus: { raw: 6, label: 'deleted' } });
+    expect((result.content[0] as { text: string }).text).toContain('**Media:** deleted (6)');
   });
 
   it('derives the hint from status4k on a 4K request whose non-4K status is unknown', async () => {
@@ -81,7 +153,12 @@ describe('seerr_request_status', () => {
       type: 'movie',
       status: 2,
       is4k: true,
-      media: { tmdbId: 1275779, status: 1, status4k: 3 },
+      media: {
+        tmdbId: 1275779,
+        status: 1,
+        status4k: 3,
+        downloadStatus4k: [{ downloadId: 'x', status: 'queued' }],
+      },
     });
     const ctx = createMockContext({ tenantId: 'test', errors: requestStatusTool.errors });
     const result = await requestStatusTool.handler(
@@ -90,7 +167,10 @@ describe('seerr_request_status', () => {
     );
     expect(result.mediaStatus).toEqual({ raw: 1, label: 'unknown' });
     expect(result.mediaStatus4k).toEqual({ raw: 3, label: 'processing' });
-    expect(result.stateGuidance).toContain('downloading');
+    expect(result.downloads4k).toEqual([{ status: 'queued' }]);
+    expect(result.stateGuidance).toContain('downloads4k shows the state and progress');
+    const text = (requestStatusTool.format!(result)[0] as { text: string }).text;
+    expect(text).toContain('\n**Download 4K:** queued\n');
   });
 
   it('decodes a failed request (status 4) and guides the user to retry in the Seerr UI', async () => {

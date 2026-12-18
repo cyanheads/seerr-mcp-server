@@ -26,6 +26,7 @@ import { inputRequired, tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { escapeMarkdownHeading } from '@/mcp-server/tools/escape-markdown-heading.js';
+import { flavorOf } from '@/services/seerr/flavor.js';
 import { duplicateBlockerId, redactLatestRequest } from '@/services/seerr/normalizers.js';
 import { getSeerrService, type RawMediaRequestDetail } from '@/services/seerr/seerr-service.js';
 import {
@@ -239,7 +240,7 @@ export const requestMediaTool = tool('seerr_request_media', {
       code: JsonRpcErrorCode.InvalidParams,
       when: 'Seerr refuses the POST with HTTP 409 because a request for this title at the same quality already exists.',
       recovery:
-        "Track the request numbered in the message (#N, also existingRequestId) with seerr_request_status instead of re-requesting; when the message names no request number, read the title's latest request with seerr_get_media.",
+        "Track the request numbered in the message (#N, also existingRequestId) with seerr_request_status instead of re-requesting; for TV, its seasons show what it covers. When the message names no request number, read the title's latest request with seerr_get_media.",
     },
     {
       reason: 'no_seasons_available',
@@ -401,8 +402,8 @@ export const requestMediaTool = tool('seerr_request_media', {
      * Layer 1+3: preview default and the confirmation round both passed. The
      * service refuses a 202 (no_seasons_available) and any answer without a request
      * ID, so `result` is always a created request. A 409 carries no request ID, so
-     * the blocker is named from this call's own pre-POST read by Seerr's own rule
-     * (`duplicateBlockerId`), and only when that rule points at one request.
+     * the blocker is named from this call's own pre-POST read by Seerr's own rules
+     * (`duplicateBlockerId`), and only when one of them points at a request.
      */
     let result: RawMediaRequestDetail;
     try {
@@ -424,7 +425,9 @@ export const requestMediaTool = tool('seerr_request_media', {
       );
     }
     const mediaStatus =
-      typeof result.media?.status === 'number' ? decodeMediaStatus(result.media.status) : undefined;
+      typeof result.media?.status === 'number'
+        ? decodeMediaStatus(result.media.status, flavorOf(settings))
+        : undefined;
     const created = {
       requestId: result.id,
       requestStatus: decodeRequestStatus(result.status ?? 1),

@@ -13,6 +13,8 @@
 
 import { resource, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { downloadFields } from '@/services/seerr/downloads.js';
+import { resolveFlavor } from '@/services/seerr/flavor.js';
 import { projectRequestDetail } from '@/services/seerr/normalizers.js';
 import { getSeerrService } from '@/services/seerr/seerr-service.js';
 import { StatusRef } from '@/services/seerr/status.js';
@@ -22,7 +24,7 @@ export const seerrRequestResource = resource('seerr://request/{requestId}', {
   name: 'seerr-request',
   title: 'seerr-mcp-server: request',
   description:
-    'Read-once summary of one Seerr media request by ID — decoded request status, media availability, requester, and routing. Mirrors seerr_request_status for clients that inject resources as context.',
+    'Read-once summary of one Seerr media request by ID — decoded request status, media availability, download progress, requester, and routing. Mirrors seerr_request_status for clients that inject resources as context.',
   mimeType: 'application/json',
   params: z.object({
     requestId: z
@@ -45,6 +47,7 @@ export const seerrRequestResource = resource('seerr://request/{requestId}', {
     mediaStatus4k: StatusRef.optional().describe(
       'Decoded 4K availability {raw,label} when applicable.',
     ),
+    ...downloadFields,
     is4k: z.boolean().describe('Whether this is a 4K request.'),
     seasons: z.array(z.number()).optional().describe('Requested season numbers (TV).'),
     requestedBy: z
@@ -81,7 +84,8 @@ export const seerrRequestResource = resource('seerr://request/{requestId}', {
   async handler(params, ctx) {
     const seerr = getSeerrService();
     const raw = await seerr.getRequest(Number.parseInt(params.requestId, 10), ctx);
-    const detail = await hydrateRequestTitle(projectRequestDetail(raw), seerr, ctx);
+    const flavor = await resolveFlavor([raw.media], seerr, ctx);
+    const detail = await hydrateRequestTitle(projectRequestDetail(raw, flavor), seerr, ctx);
     ctx.log.debug('Seerr request resource read', {
       requestId: params.requestId,
       titleResolved: detail.title !== undefined,

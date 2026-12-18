@@ -13,14 +13,18 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { escapeMarkdownHeading } from '@/mcp-server/tools/escape-markdown-heading.js';
+import { downloadFields, downloadLines } from '@/services/seerr/downloads.js';
+import { resolveFlavor, type SeerrFlavor } from '@/services/seerr/flavor.js';
 import {
   redactAvailability,
+  redactDownloads,
   redactEpisode,
   redactLatestRequest,
   redactSeason,
 } from '@/services/seerr/normalizers.js';
 import { getSeerrService } from '@/services/seerr/seerr-service.js';
 import { StatusRef, statusText } from '@/services/seerr/status.js';
+import type { RawMediaInfo } from '@/services/seerr/types.js';
 
 /** Parse a 4-digit year from an ISO-ish date string. */
 function yearOf(date: string | undefined): number | undefined {
@@ -29,10 +33,21 @@ function yearOf(date: string | undefined): number | undefined {
   return Number.isFinite(year) ? year : undefined;
 }
 
+/** The `availability` block of either detail endpoint; an untracked title has no `mediaInfo`. */
+function availabilityOf(media: RawMediaInfo | undefined, flavor: SeerrFlavor | undefined) {
+  const openRequest = redactLatestRequest(media);
+  return {
+    tracked: media !== undefined,
+    ...redactAvailability(media ?? {}, flavor),
+    ...redactDownloads(media),
+    ...(openRequest ? { openRequest } : {}),
+  };
+}
+
 export const getMediaTool = tool('seerr_get_media', {
   title: 'seerr-mcp-server: get media',
   description:
-    "Fetch exact movie or show details by TMDB ID and media type to confirm the right title before any write. Returns availability and the title's latest request, whatever its quality or state. For TV, omit seasonNumber for a per-season summary, or pass a seasonNumber to fetch that season's episode list. Get the tmdbId from seerr_search_media first.",
+    "Fetch exact movie or show details by TMDB ID and media type to confirm the right title before any write. Returns availability, download progress while Radarr/Sonarr has the title queued, and the title's latest request, whatever its quality or state. For TV, omit seasonNumber for a per-season summary, or pass a seasonNumber to fetch that season's episode list. Get the tmdbId from seerr_search_media first.",
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     mediaType: z
@@ -70,6 +85,7 @@ export const getMediaTool = tool('seerr_get_media', {
         tracked: z.boolean().describe('True when Seerr tracks this title.'),
         status: StatusRef.describe('Decoded availability {raw,label}.'),
         status4k: StatusRef.optional().describe('Decoded 4K availability when 4K is enabled.'),
+        ...downloadFields,
         openRequest: z
           .object({
             requestId: z
@@ -140,16 +156,13 @@ export const getMediaTool = tool('seerr_get_media', {
 
     if (input.mediaType === 'movie') {
       const movie = await seerr.getMovie(input.tmdbId, ctx);
-      const media = movie.mediaInfo;
-      const openRequest = redactLatestRequest(media);
-      const availability = {
-        tracked: media !== undefined,
-        ...redactAvailability(media ?? {}),
-        ...(openRequest ? { openRequest } : {}),
-      };
+      const availability = availabilityOf(
+        movie.mediaInfo,
+        await resolveFlavor([movie.mediaInfo], seerr, ctx),
+      );
       ctx.log.info('Seerr movie detail fetched', {
         tmdbId: input.tmdbId,
-        tracked: media !== undefined,
+        tracked: availability.tracked,
       });
       return {
         tmdbId: movie.id,
@@ -165,13 +178,10 @@ export const getMediaTool = tool('seerr_get_media', {
 
     // TV
     const tv = await seerr.getTv(input.tmdbId, ctx);
-    const media = tv.mediaInfo;
-    const openRequest = redactLatestRequest(media);
-    const availability = {
-      tracked: media !== undefined,
-      ...redactAvailability(media ?? {}),
-      ...(openRequest ? { openRequest } : {}),
-    };
+    const availability = availabilityOf(
+      tv.mediaInfo,
+      await resolveFlavor([tv.mediaInfo], seerr, ctx),
+    );
 
     let episodes: ReturnType<typeof redactEpisode>[] | undefined;
     if (typeof input.seasonNumber === 'number') {
@@ -181,7 +191,7 @@ export const getMediaTool = tool('seerr_get_media', {
 
     ctx.log.info('Seerr TV detail fetched', {
       tmdbId: input.tmdbId,
-      tracked: media !== undefined,
+      tracked: availability.tracked,
       season: input.seasonNumber,
     });
     return {
@@ -218,6 +228,7 @@ export const getMediaTool = tool('seerr_get_media', {
         `**Latest request:** #${a.openRequest.requestId} — status ${statusText(a.openRequest.status)} | 4K=${a.openRequest.is4k} — track with seerr_request_status.`,
       );
     }
+    lines.push(...downloadLines(a));
     if (result.overview) {
       lines.push('');
       lines.push(escapeMarkdownInline(result.overview));

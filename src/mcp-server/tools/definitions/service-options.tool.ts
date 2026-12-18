@@ -195,7 +195,7 @@ export const serviceOptionsTool = tool('seerr_service_options', {
     const instance = {
       version:
         statusRes.status === 'fulfilled' ? (statusRes.value.version ?? 'unknown') : 'unknown',
-      mediaServer: decodeMediaServer(settings.mediaServerType ?? 0),
+      mediaServer: decodeMediaServer(settings),
       movie4kEnabled: settings.movie4kEnabled === true,
       series4kEnabled: settings.series4kEnabled === true,
       partialRequestsEnabled: settings.partialRequestsEnabled === true,

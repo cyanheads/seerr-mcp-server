@@ -230,6 +230,50 @@ describe('seerr_get_media — TV', () => {
     ]);
   });
 
+  it('returns a season pack as one download inside availability, on both result surfaces', async () => {
+    const pack = (episodeNumber: number) => ({
+      externalId: 31,
+      size: 40_000,
+      sizeLeft: 10_000,
+      status: 'downloading',
+      timeLeft: '9.18:37:39',
+      title: 'Some.Show.S02-GROUP',
+      downloadId: 'PACKHASH',
+      episode: { seasonNumber: 2, episodeNumber, id: 7001 },
+    });
+    service.getTv.mockResolvedValue({
+      id: 1399,
+      name: 'Game of Thrones',
+      seasons: [],
+      mediaInfo: { status: 3, downloadStatus: [pack(2), pack(1)], downloadStatus4k: [] },
+    });
+
+    const result = await runToolContract(getMediaTool, { mediaType: 'tv', tmdbId: 1399 });
+
+    expect(result.structuredContent).toMatchObject({
+      availability: {
+        status: { raw: 3, label: 'processing' },
+        downloads: [
+          {
+            status: 'downloading',
+            percent: 75,
+            sizeBytes: 40_000,
+            sizeLeftBytes: 10_000,
+            timeLeft: '9.18:37:39',
+            episodes: [
+              { seasonNumber: 2, episodeNumber: 1 },
+              { seasonNumber: 2, episodeNumber: 2 },
+            ],
+          },
+        ],
+      },
+    });
+    expect(readBlocks((result.content[0] as { text: string }).text).join('\n')).toContain(
+      '\n⟨strong⟩Download:⟨/strong⟩ downloading | 75% | 10000 bytes left | 40000 bytes total | time left 9.18:37:39 | episodes S2E1, S2E2',
+    );
+    expect(JSON.stringify(result)).not.toMatch(/PACKHASH|Some\.Show|7001/);
+  });
+
   it('derives openRequest for a show from mediaInfo.requests with the requester PII stripped', async () => {
     service.getTv.mockResolvedValue({
       id: 1399,
@@ -264,6 +308,79 @@ describe('seerr_get_media — TV', () => {
   });
 });
 
+/** Install a `fetch` that serves each Seerr path from `routes` and refuses any other. */
+function serve(routes: Map<string, () => Response>) {
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(String(input));
+    const respond = url.origin === 'http://seerr.test:5055' && routes.get(url.pathname);
+    if (!respond) throw new Error(`Unrouted Seerr call: ${url.pathname}`);
+    return respond();
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  live = new seerrModule.SeerrService();
+  return fetchMock;
+}
+
+const pathsOf = (fetchMock: ReturnType<typeof serve>) =>
+  fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
+
+/**
+ * A media status of 6 is `DELETED` on Overseerr and `BLOCKLISTED` on Seerr/Jellyseerr.
+ * These run the real SeerrService, so the settings read, its single attempt, and the
+ * label it leads to are all in the path.
+ */
+describe('seerr_get_media — media status 6 by Seerr flavor', () => {
+  const movieWithStatus = (mediaInfo: object) =>
+    [
+      '/api/v1/movie/550',
+      () => Response.json({ id: 550, title: 'Fight Club', mediaInfo }),
+    ] as const;
+  const settings = (respond: () => Response) => ['/api/v1/settings/public', respond] as const;
+  const call = { mediaType: 'movie', tmdbId: 550 } as const;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    live = undefined;
+  });
+
+  it.each([
+    ['Overseerr', () => Response.json({ initialized: true }), 'deleted'],
+    [
+      'Seerr and Jellyseerr',
+      () => Response.json({ initialized: true, mediaServerType: 2 }),
+      'blocklisted',
+    ],
+    ['settings that fail', () => new Response(null, { status: 503 }), 'blocklisted_or_deleted'],
+    ['settings naming no flavor', () => Response.json({}), 'blocklisted_or_deleted'],
+  ])('%s: reads the settings once and labels both tracks', async (_case, respond, label) => {
+    const fetchMock = serve(
+      new Map([movieWithStatus({ status: 6, status4k: 6 }), settings(respond)]),
+    );
+
+    const result = await runToolContract(getMediaTool, call);
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      availability: { status: { raw: 6, label }, status4k: { raw: 6, label } },
+    });
+    expect((result.content[0] as { text: string }).text).toContain(
+      `**Availability:** ${label} (6) | 4K: ${label} (6)`,
+    );
+    expect(pathsOf(fetchMock)).toEqual(['/api/v1/movie/550', '/api/v1/settings/public']);
+  });
+
+  it('sends no settings request when neither track is 6', async () => {
+    const fetchMock = serve(new Map([movieWithStatus({ status: 7, status4k: 1 })]));
+
+    const result = await runToolContract(getMediaTool, call);
+
+    expect(result.structuredContent).toMatchObject({
+      availability: { status: { raw: 7, label: 'deleted' } },
+    });
+    expect(pathsOf(fetchMock)).toEqual(['/api/v1/movie/550']);
+  });
+});
+
 /**
  * Seerr answers both a TMDB id it can't resolve and a season the show doesn't have
  * with HTTP 500, which the generic status mapping reads as a retryable outage. These
@@ -276,22 +393,6 @@ describe('seerr_get_media — Seerr not-found answers through the service', () =
     name: 'Game of Thrones',
     seasons: [{ seasonNumber: 1, name: 'Season 1', episodeCount: 10, airDate: '2011-04-17' }],
   };
-
-  /** Install a `fetch` that serves each Seerr path from `routes` and refuses any other. */
-  function serve(routes: Map<string, () => Response>) {
-    const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input));
-      const respond = url.origin === 'http://seerr.test:5055' && routes.get(url.pathname);
-      if (!respond) throw new Error(`Unrouted Seerr call: ${url.pathname}`);
-      return respond();
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    live = new seerrModule.SeerrService();
-    return fetchMock;
-  }
-
-  const pathsOf = (fetchMock: ReturnType<typeof serve>) =>
-    fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname);
 
   afterEach(() => {
     vi.unstubAllGlobals();

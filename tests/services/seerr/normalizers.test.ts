@@ -12,11 +12,17 @@ import {
   duplicateBlockerId,
   projectRequestDetail,
   redactAvailability,
+  redactDownloads,
   redactLatestRequest,
   redactRootFolder,
   redactUser,
 } from '@/services/seerr/normalizers.js';
-import type { RawMediaInfo, RawMediaRequest, RawUser } from '@/services/seerr/types.js';
+import type {
+  RawDownloadingItem,
+  RawMediaInfo,
+  RawMediaRequest,
+  RawUser,
+} from '@/services/seerr/types.js';
 
 /**
  * A raw User object mirroring the live Seerr 3.3.0 `/request/{id}` payload — every
@@ -116,6 +122,197 @@ describe('redactAvailability', () => {
 
   it('omits status4k when absent and defaults missing status to unknown(1)', () => {
     expect(redactAvailability({})).toEqual({ status: { raw: 1, label: 'unknown' } });
+  });
+
+  it('decodes a 6 on either track by the flavor it is given', () => {
+    const media: RawMediaInfo = { status: 6, status4k: 6 };
+    expect(redactAvailability(media, 'overseerr')).toEqual({
+      status: { raw: 6, label: 'deleted' },
+      status4k: { raw: 6, label: 'deleted' },
+    });
+    expect(redactAvailability(media).status4k?.label).toBe('blocklisted_or_deleted');
+  });
+});
+
+/** A queue item as Seerr 3.5.2 relays one, release name and client hash included. */
+const DOWNLOADING_MOVIE: RawDownloadingItem = {
+  externalId: 222,
+  estimatedCompletionTime: '2026-12-18T11:18:56.000Z',
+  mediaType: 'movie',
+  size: 6474029536,
+  sizeLeft: 1430241280,
+  status: 'downloading',
+  timeLeft: '00:02:56',
+  title: 'Some.Release.Name.2026.1080p-GROUP',
+  downloadId: 'CLIENTHASH0123456789',
+};
+
+/** One episode row of a season pack: Sonarr repeats the whole pack's size on each. */
+const packItem = (
+  seasonNumber: number,
+  episodeNumber: number,
+  fields: Partial<RawDownloadingItem> = {},
+): RawDownloadingItem => ({
+  externalId: 31,
+  mediaType: 'tv',
+  size: 40_000,
+  sizeLeft: 10_000,
+  status: 'downloading',
+  timeLeft: '9.18:37:39',
+  title: 'Some.Show.S02.1080p-GROUP',
+  downloadId: 'PACKHASH',
+  episode: { seasonNumber, episodeNumber, absoluteEpisodeNumber: 99, id: 7001 },
+  ...fields,
+});
+
+describe('redactDownloads', () => {
+  it('projects each track without the release name, the client hash, or the service id', () => {
+    const downloads = redactDownloads({
+      downloadStatus: [DOWNLOADING_MOVIE],
+      downloadStatus4k: [{ ...DOWNLOADING_MOVIE, status: 'paused', sizeLeft: 0 }],
+    });
+
+    const shared = {
+      sizeBytes: 6474029536,
+      timeLeft: '00:02:56',
+      estimatedCompletionTime: '2026-12-18T11:18:56.000Z',
+    };
+    expect(downloads).toEqual({
+      downloads: [{ ...shared, status: 'downloading', percent: 77.9, sizeLeftBytes: 1430241280 }],
+      downloads4k: [{ ...shared, status: 'paused', percent: 100, sizeLeftBytes: 0 }],
+    });
+  });
+
+  it.each([
+    ['no media', undefined],
+    ['no download fields', { status: 3 }],
+    ['idle lists', { downloadStatus: [], downloadStatus4k: [] }],
+    ['a null list', { downloadStatus: null } as unknown as RawMediaInfo],
+  ])('omits both tracks for %s', (_case, media) => {
+    expect(redactDownloads(media)).toEqual({});
+  });
+
+  it('merges a season pack into one entry, counting its size once', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [packItem(2, 3), packItem(2, 1), packItem(2, 2)],
+    });
+    expect(downloads).toEqual([
+      {
+        status: 'downloading',
+        percent: 75,
+        sizeBytes: 40_000,
+        sizeLeftBytes: 10_000,
+        timeLeft: '9.18:37:39',
+        episodes: [
+          { seasonNumber: 2, episodeNumber: 1 },
+          { seasonNumber: 2, episodeNumber: 2 },
+          { seasonNumber: 2, episodeNumber: 3 },
+        ],
+      },
+    ]);
+  });
+
+  it('merges by release name when no downloadId is sent, as on Overseerr', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [
+        packItem(2, 1, { downloadId: undefined }),
+        packItem(2, 2, { downloadId: undefined }),
+        packItem(3, 1, { downloadId: undefined, title: 'Some.Show.S03E01-GROUP' }),
+      ],
+    });
+    expect(downloads?.map((d) => d.episodes)).toEqual([
+      [
+        { seasonNumber: 2, episodeNumber: 1 },
+        { seasonNumber: 2, episodeNumber: 2 },
+      ],
+      [{ seasonNumber: 3, episodeNumber: 1 }],
+    ]);
+  });
+
+  it('keeps separate downloads separate, even under one release name', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [packItem(2, 1), packItem(2, 1, { downloadId: 'OTHERHASH' })],
+    });
+    expect(downloads).toHaveLength(2);
+  });
+
+  it('never merges items that name no episode by release name: each is a whole download', () => {
+    const regrabbed = { ...DOWNLOADING_MOVIE, downloadId: undefined };
+    const { downloads } = redactDownloads({
+      downloadStatus: [regrabbed, { ...regrabbed, status: 'warning', sizeLeft: 6474029536 }],
+    });
+    expect(downloads?.map((d) => [d.status, d.percent])).toEqual([
+      ['downloading', 77.9],
+      ['warning', 0],
+    ]);
+  });
+
+  it('never merges items that carry neither key', () => {
+    const anonymous = { downloadId: undefined, title: undefined };
+    const { downloads } = redactDownloads({
+      downloadStatus: [packItem(2, 1, anonymous), packItem(2, 2, anonymous)],
+    });
+    expect(downloads).toHaveLength(2);
+  });
+
+  it('omits what the upstream left out or sent as null', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [
+        {
+          ...DOWNLOADING_MOVIE,
+          estimatedCompletionTime: null,
+          timeLeft: undefined,
+          episode: undefined,
+        },
+        { downloadId: 'bare' },
+      ],
+    });
+    expect(downloads).toEqual([
+      {
+        status: 'downloading',
+        percent: 77.9,
+        sizeBytes: 6474029536,
+        sizeLeftBytes: 1430241280,
+      },
+      {},
+    ]);
+  });
+
+  it.each([
+    ['one byte short of done', 9_112_215_683, 1, 99.9],
+    ['one byte short of a 100 TB pack', 1e14, 1, 99.9],
+    ['not started', 1000, 1000, 0],
+    ['done, waiting for import', 1000, 0, 100],
+    ['an unknown size', 0, 0, undefined],
+    ['more left than the size', 1000, 1001, undefined],
+    ['negative bytes left', 1000, -1, undefined],
+    ['null bytes left', 1000, null, undefined],
+  ])('computes percent for %s', (_case, size, sizeLeft, expected) => {
+    const item = { size, sizeLeft } as RawDownloadingItem;
+    expect(redactDownloads({ downloadStatus: [item] }).downloads?.[0]?.percent).toBe(expected);
+  });
+
+  it('omits both sizes while a magnet has no metadata, which Radarr/Sonarr sends as 0 of 0', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [{ downloadId: 'x', status: 'queued', size: 0, sizeLeft: 0 }],
+    });
+    expect(downloads).toEqual([{ status: 'queued' }]);
+  });
+
+  it('drops a value of the wrong type instead of failing the read it rides on', () => {
+    const { downloads } = redactDownloads({
+      downloadStatus: [
+        null,
+        {
+          status: 3,
+          timeLeft: 176,
+          estimatedCompletionTime: 1_797_592_736,
+          size: '8',
+          sizeLeft: 2,
+        },
+      ],
+    } as unknown as RawMediaInfo);
+    expect(downloads).toEqual([{}]);
   });
 });
 
@@ -242,9 +439,66 @@ describe('duplicateBlockerId', () => {
     },
   );
 
-  it('never names a request for TV, where every 409 comes from the auto-request rule', () => {
+  it('never names an ordinary request for TV, where only the auto-request rule refuses', () => {
     expect(duplicateBlockerId(MIXED_REQUESTS, 'tv', false)).toBeUndefined();
     expect(duplicateBlockerId({ requests: [{ id: 70, status: 1 }] }, 'tv', false)).toBeUndefined();
+  });
+
+  /**
+   * Seerr's second rule refuses a title the API key's account (user 1) already holds an
+   * auto-request for at that quality, in any request state, for movies and TV alike.
+   */
+  describe('the auto-request rule', () => {
+    const auto = (id: number, fields: Partial<RawMediaRequest> = {}): RawMediaRequest => ({
+      id,
+      status: 5,
+      is4k: false,
+      isAutoRequest: true,
+      requestedBy: { id: 1 },
+      ...fields,
+    });
+
+    it.each(['movie', 'tv'] as const)('names the lowest-id auto-request of a %s', (mediaType) => {
+      const media: RawMediaInfo = { status: 5, requests: [auto(92), auto(90), auto(91)] };
+      expect(duplicateBlockerId(media, mediaType, false)).toBe(90);
+    });
+
+    it.each([
+      ['another user', auto(80, { requestedBy: { id: 2 } })],
+      ['no requester', { id: 80, status: 5, is4k: false, isAutoRequest: true }],
+      ['the other quality', auto(80, { is4k: true })],
+      ['isAutoRequest false', auto(80, { isAutoRequest: false })],
+      ['no isAutoRequest', { id: 80, status: 5, is4k: false, requestedBy: { id: 1 } }],
+    ])('passes over a lower-id request with %s', (_case, other) => {
+      expect(duplicateBlockerId({ requests: [other, auto(90)] }, 'tv', false)).toBe(90);
+      expect(duplicateBlockerId({ requests: [other] }, 'tv', false)).toBeUndefined();
+    });
+
+    it.each([
+      ['non-4K media deleted (7)', { status: 7, status4k: 5 }, false, undefined],
+      ['4K media deleted (7)', { status: 5, status4k: 7 }, true, undefined],
+      ['the other track deleted, non-4K submit', { status: 5, status4k: 7 }, false, 90],
+      ['the other track deleted, 4K submit', { status: 7, status4k: 5 }, true, 91],
+      ['a raw 6, which no flavor exempts', { status: 6, status4k: 1 }, false, 90],
+    ])('%s', (_case, statuses, is4k, expected) => {
+      const media: RawMediaInfo = { ...statuses, requests: [auto(90), auto(91, { is4k: true })] };
+      expect(duplicateBlockerId(media, 'tv', is4k)).toBe(expected);
+    });
+
+    it('yields to the movie rule while the first same-quality request still blocks', () => {
+      const media: RawMediaInfo = {
+        requests: [auto(90), { id: 40, status: 2, is4k: false, requestedBy: { id: 3 } }],
+      };
+      expect(duplicateBlockerId(media, 'movie', false)).toBe(40);
+      expect(duplicateBlockerId(media, 'tv', false)).toBe(90);
+    });
+
+    it('names a movie auto-request when the first same-quality request no longer blocks', () => {
+      const media: RawMediaInfo = {
+        requests: [{ id: 40, status: 3, is4k: false, requestedBy: { id: 3 } }, auto(90)],
+      };
+      expect(duplicateBlockerId(media, 'movie', false)).toBe(90);
+    });
   });
 
   it('returns undefined when there are no requests', () => {
@@ -331,11 +585,14 @@ describe('projectRequestDetail — stateGuidance follows the resolution that was
   };
 
   it('reads status4k for an is4k request instead of the unknown non-4K status', () => {
-    const detail = projectRequestDetail(fourKRequest);
+    const detail = projectRequestDetail({
+      ...fourKRequest,
+      media: { ...fourKRequest.media, downloadStatus4k: [DOWNLOADING_MOVIE] },
+    });
     expect(detail.mediaStatus).toEqual({ raw: 1, label: 'unknown' });
     expect(detail.mediaStatus4k).toEqual({ raw: 3, label: 'processing' });
     expect(detail.stateGuidance).toBe(
-      'Approved and downloading via Radarr/Sonarr. Check back shortly.',
+      'Approved, and Radarr/Sonarr has this title in its queue. downloads4k shows the state and progress.',
     );
   });
 
@@ -351,5 +608,137 @@ describe('projectRequestDetail — stateGuidance follows the resolution that was
     });
     expect(detail.mediaStatus4k).toBeUndefined();
     expect(detail.stateGuidance).toBe('Media is available to watch.');
+  });
+});
+
+describe('projectRequestDetail — stateGuidance reads the queue', () => {
+  const NO_DOWNLOAD =
+    'Seerr shows no download for this request, which is normal while no release has been found or an imported file waits for the next library scan. Seerr reads only the first 10 queue records of each service, so a download can also be missing here.';
+  const IN_QUEUE =
+    'Approved, and Radarr/Sonarr has this title in its queue. downloads shows the state and progress.';
+
+  const approved = (
+    media: RawMediaInfo,
+    fields: Partial<RawMediaRequest> = {},
+  ): RawMediaRequest => ({ id: 60, type: 'movie', status: 2, media, ...fields });
+  const guidance = (raw: RawMediaRequest) => projectRequestDetail(raw).stateGuidance;
+
+  it.each([
+    ['unknown', 1],
+    ['pending', 2],
+    ['processing', 3],
+    ['deleted', 7],
+  ])('points at the queue for an approved request whose media is %s', (_label, status) => {
+    expect(guidance(approved({ status, downloadStatus: [DOWNLOADING_MOVIE] }))).toBe(IN_QUEUE);
+  });
+
+  it.each([2, 3])(
+    'says no download is normal for media status %i, and never claims one',
+    (status) => {
+      const text = guidance(approved({ status, downloadStatus: [] }));
+      expect(text).toBe(`Approved. ${NO_DOWNLOAD}`);
+      expect(text).not.toContain('downloading');
+    },
+  );
+
+  it('splits partially available by whether the queue holds anything', () => {
+    expect(guidance(approved({ status: 4, downloadStatus: [DOWNLOADING_MOVIE] }))).toBe(
+      'Some of this title is available, and Radarr/Sonarr has more in its queue. downloads shows the state and progress.',
+    );
+    expect(guidance(approved({ status: 4 }))).toBe(
+      `Approved, and some of this title is available. ${NO_DOWNLOAD}`,
+    );
+  });
+
+  it('reads only the track the request was made for', () => {
+    const media: RawMediaInfo = {
+      status: 3,
+      status4k: 3,
+      downloadStatus: [DOWNLOADING_MOVIE],
+      downloadStatus4k: [],
+    };
+    expect(guidance(approved(media))).toBe(IN_QUEUE);
+    expect(guidance(approved(media, { is4k: true }))).toBe(`Approved. ${NO_DOWNLOAD}`);
+  });
+
+  it('ignores downloads for seasons the request does not cover, and still returns them', () => {
+    const media: RawMediaInfo = { status: 3, downloadStatus: [packItem(2, 1), packItem(2, 2)] };
+    const forSeason = (seasonNumber: number) =>
+      approved(media, { type: 'tv', seasons: [{ seasonNumber }] });
+
+    expect(guidance(forSeason(2))).toBe(IN_QUEUE);
+    expect(guidance(forSeason(1))).toBe(`Approved. ${NO_DOWNLOAD}`);
+    expect(projectRequestDetail(forSeason(1)).downloads).toHaveLength(1);
+  });
+
+  it('counts a TV item that names no episode, since its season is unknown', () => {
+    const media: RawMediaInfo = {
+      status: 3,
+      downloadStatus: [packItem(2, 1, { episode: undefined })],
+    };
+    expect(guidance(approved(media, { type: 'tv', seasons: [1] }))).toBe(IN_QUEUE);
+  });
+
+  it.each([
+    ['pending', 1, 'Awaiting approval'],
+    ['declined', 3, 'declined'],
+    ['failed', 4, 'failed in Seerr'],
+    ['completed', 5, 'complete'],
+  ])('leaves a %s request to its own hint even with a queue item', (_label, status, expected) => {
+    const raw = approved({ status: 3, downloadStatus: [DOWNLOADING_MOVIE] }, { status });
+    expect(guidance(raw)).toContain(expected);
+  });
+
+  it('says a pending request already has a download, not that approval must come first', () => {
+    const pending = (media: RawMediaInfo, fields: Partial<RawMediaRequest> = {}) =>
+      guidance(approved(media, { status: 1, ...fields }));
+    const media: RawMediaInfo = { status: 3, downloadStatus: [packItem(2, 1)] };
+
+    expect(pending(media, { type: 'tv', seasons: [2] })).toBe(
+      'Awaiting approval in Seerr, though Radarr/Sonarr already has this title in its queue. downloads shows the state and progress.',
+    );
+    expect(pending(media, { type: 'tv', seasons: [1] })).toBe(
+      'Awaiting approval in Seerr. An operator must approve it before it downloads.',
+    );
+  });
+
+  /** `seerr_list_requests` with filter "deleted" returns the deleted rows. */
+  it.each([
+    [
+      'Seerr deleted',
+      7,
+      'seerr',
+      'This request completed, but the media has since been deleted. Request it again only if it should come back.',
+    ],
+    [
+      'Overseerr deleted',
+      6,
+      'overseerr',
+      'This request completed, but the media has since been deleted. Request it again only if it should come back.',
+    ],
+    [
+      'Seerr blocklisted',
+      6,
+      'seerr',
+      'This request completed, but the title has since been blocklisted, so Seerr refuses new requests for it.',
+    ],
+    [
+      'an unestablished 6',
+      6,
+      undefined,
+      'This request completed, but the title has since been deleted or blocklisted. Request it again only if it should come back; Seerr refuses a blocklisted title.',
+    ],
+  ] as const)(
+    'never calls a completed request watchable once its media reads %s',
+    (_case, status, flavor, expected) => {
+      const raw = approved({ status }, { status: 5 });
+      expect(projectRequestDetail(raw, flavor).stateGuidance).toBe(expected);
+    },
+  );
+
+  it('keeps available media reading as available while an upgrade downloads', () => {
+    expect(guidance(approved({ status: 5, downloadStatus: [DOWNLOADING_MOVIE] }))).toBe(
+      'Media is available to watch.',
+    );
   });
 });

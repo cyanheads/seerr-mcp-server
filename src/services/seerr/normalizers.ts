@@ -7,7 +7,9 @@
  *   - `User` objects (BOTH `requestedBy` and `modifiedBy`): email, Plex/Jellyfin
  *     auth tokens, `jellyfinUserId`, `plexId`, avatar, permissions bitfield, quotas.
  *   - `MediaInfo.serviceUrl` / `serviceUrl4k`: internal `http://<tailscale-ip>:<port>/…`.
- *   - `jellyfinMediaId`, `ratingKey`, download status, etc. on `MediaInfo`.
+ *   - `jellyfinMediaId`, `ratingKey`, etc. on `MediaInfo`.
+ *   - Queue items (`MediaInfo.downloadStatus` / `downloadStatus4k`): `title` is the
+ *     release name and `downloadId` the download client's hash.
  *   - Radarr/Sonarr `activeDirectory` + `activeAnimeDirectory` and root-folder `path`
  *     (filesystem paths) — gated behind `includePaths`.
  *   - `/settings/public` `vapidPublic` (push key) + `plexClientIdentifier` (Plex UUID).
@@ -19,9 +21,12 @@
  * @module services/seerr/normalizers
  */
 
+import type { DomainDownload, DomainDownloads } from './downloads.js';
+import type { SeerrFlavor } from './flavor.js';
 import { type DecodedStatus, decodeMediaStatus, decodeRequestStatus } from './status.js';
 import type {
   DomainUser,
+  RawDownloadingItem,
   RawEpisode,
   RawMediaInfo,
   RawMediaRequest,
@@ -59,12 +64,112 @@ export interface DomainAvailability {
  * and the rest of the leak surface are never touched. Status 1 (`unknown`) is the
  * fallback when the raw status is absent.
  */
-export function redactAvailability(raw: RawMediaInfo): DomainAvailability {
-  const status = decodeMediaStatus(raw.status ?? 1);
+export function redactAvailability(raw: RawMediaInfo, flavor?: SeerrFlavor): DomainAvailability {
+  const status = decodeMediaStatus(raw.status ?? 1, flavor);
   return {
     status,
-    ...(typeof raw.status4k === 'number' ? { status4k: decodeMediaStatus(raw.status4k) } : {}),
+    ...(typeof raw.status4k === 'number'
+      ? { status4k: decodeMediaStatus(raw.status4k, flavor) }
+      : {}),
   };
+}
+
+/** Both media statuses of a request's `media`, as request-shaped output names them. */
+export interface DomainMediaStatuses {
+  mediaStatus?: DecodedStatus;
+  mediaStatus4k?: DecodedStatus;
+}
+
+/** Project a request's `media` to its decoded statuses, omitting a track it doesn't carry. */
+export function redactMediaStatuses(
+  media: RawMediaInfo | undefined,
+  flavor?: SeerrFlavor,
+): DomainMediaStatuses {
+  return {
+    ...(typeof media?.status === 'number'
+      ? { mediaStatus: decodeMediaStatus(media.status, flavor) }
+      : {}),
+    ...(typeof media?.status4k === 'number'
+      ? { mediaStatus4k: decodeMediaStatus(media.status4k, flavor) }
+      : {}),
+  };
+}
+
+/**
+ * Project the queue items Seerr attached to a title, one list per quality track. The
+ * release name and the download client's hash group the items and are dropped here.
+ */
+export function redactDownloads(media: RawMediaInfo | undefined): DomainDownloads {
+  const downloads = mergeQueueItems(media?.downloadStatus);
+  const downloads4k = mergeQueueItems(media?.downloadStatus4k);
+  return {
+    ...(downloads.length > 0 ? { downloads } : {}),
+    ...(downloads4k.length > 0 ? { downloads4k } : {}),
+  };
+}
+
+/**
+ * One entry per download. Sonarr repeats a season pack once per episode, each time with
+ * the whole pack's size, so items sharing a `downloadId` merge into one that lists its
+ * episodes. The release name stands in where none is sent: Overseerr never sends one,
+ * and Sonarr has none for a release it hasn't handed to the client yet. An item that
+ * names no episode is never part of a pack, so a release name alone doesn't merge two.
+ */
+function mergeQueueItems(items: RawDownloadingItem[] | undefined): DomainDownload[] {
+  if (!Array.isArray(items)) return [];
+  const groups = new Map<unknown, [RawDownloadingItem, ...RawDownloadingItem[]]>();
+  for (const item of items) {
+    if (!item) continue;
+    const key = item.downloadId
+      ? `id:${item.downloadId}`
+      : item.title && item.episode
+        ? `name:${item.title}`
+        : item;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return Array.from(groups.values(), projectDownload);
+}
+
+/**
+ * Project one download from its queue items, which differ only in `episode`. Both sizes
+ * are 0 while a magnet's metadata is still being fetched, which is an unknown size, not
+ * a finished download, so neither is returned. A value of the wrong type is dropped: the
+ * queue is secondary to the title or request it arrived with.
+ */
+function projectDownload(items: [RawDownloadingItem, ...RawDownloadingItem[]]): DomainDownload {
+  const [{ status, size, sizeLeft, timeLeft, estimatedCompletionTime }] = items;
+  const sizeKnown = typeof size === 'number' && size > 0;
+  const percent = percentDone(size, sizeLeft);
+  const episodes = items
+    .flatMap(({ episode }) =>
+      typeof episode?.seasonNumber === 'number' && typeof episode.episodeNumber === 'number'
+        ? [{ seasonNumber: episode.seasonNumber, episodeNumber: episode.episodeNumber }]
+        : [],
+    )
+    .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);
+  return {
+    ...(typeof status === 'string' && status ? { status } : {}),
+    ...(percent !== undefined ? { percent } : {}),
+    ...(sizeKnown ? { sizeBytes: size } : {}),
+    ...(sizeKnown && typeof sizeLeft === 'number' ? { sizeLeftBytes: sizeLeft } : {}),
+    ...(typeof timeLeft === 'string' && timeLeft ? { timeLeft } : {}),
+    ...(typeof estimatedCompletionTime === 'string' && estimatedCompletionTime
+      ? { estimatedCompletionTime }
+      : {}),
+    ...(episodes.length > 0 ? { episodes } : {}),
+  };
+}
+
+/**
+ * Percent downloaded, floored to one decimal so an unfinished download never reads
+ * 100. `undefined` when the sizes don't describe a share of anything.
+ */
+function percentDone(size: number | undefined, sizeLeft: number | undefined): number | undefined {
+  if (typeof size !== 'number' || typeof sizeLeft !== 'number' || size <= 0) return;
+  if (sizeLeft < 0 || sizeLeft > size) return;
+  return Math.floor(((size - sizeLeft) * 1000) / size) / 10;
 }
 
 /** Normalize requested season numbers off a raw request — handles both `number[]` and `{seasonNumber}[]`. */
@@ -104,35 +209,50 @@ export function redactLatestRequest(
 const BLOCKING_REQUEST_LABELS = new Set(['pending', 'approved', 'failed']);
 
 /**
+ * The user Seerr and Overseerr act as for an API key sent without `X-API-User`
+ * (`server/middleware/auth.ts`). This server sends neither that header nor a `userId`.
+ */
+const API_KEY_USER_ID = 1;
+
+/**
+ * Seerr's `MediaStatus.DELETED`, which exempts a title from the auto-request rule.
+ * Compared raw: Overseerr has no such exemption and never sends 7.
+ */
+const SEERR_DELETED_STATUS = 7;
+
+/**
  * ID of the request Seerr's duplicate check refused a new submit on, or `undefined`
  * when none is named. Mirrors `MediaRequest.request` (Seerr v3.5.2, Overseerr
  * v1.35.0), which loads every request for the title at the submitted quality,
- * unordered, and answers HTTP 409 when either
+ * unordered, and answers HTTP 409 when either, in this order,
  *   - the title is a movie and the first row is neither declined nor completed, or
- *   - a row by the same requesting user is an auto-request and the media at that
- *     quality isn't deleted (movies and TV).
- * Only the first rule is attributed here, so a 409 from the auto-request rule —
- * every TV one — names none. The first row is taken as the lowest request `id` at
- * that quality, sorted here because `mediaInfo.requests` arrives unordered, and
- * named only when its status decodes to pending, approved, or failed; any other
- * state leaves the auto-request rule as the cause. A missing `is4k` counts as non-4K.
+ *   - a row by the same requesting user is an auto-request and, on Seerr, the media at
+ *     that quality isn't deleted (movies and TV, whatever the row's state or seasons).
+ * The first row is taken as the lowest request `id` at that quality, sorted here
+ * because `mediaInfo.requests` arrives unordered, and named only when its status
+ * decodes to pending, approved, or failed. A missing `is4k` counts as non-4K.
  */
 export function duplicateBlockerId(
   media: RawMediaInfo | undefined,
   mediaType: 'movie' | 'tv',
   is4k: boolean,
 ): number | undefined {
-  if (mediaType !== 'movie') return;
-  const first = requestsOf(media)
+  const sameQuality = requestsOf(media)
     .filter((r) => (r.is4k === true) === is4k)
-    .reduce<RawMediaRequest | undefined>(
-      (lowest, r) => (lowest === undefined || r.id < lowest.id ? r : lowest),
-      undefined,
-    );
-  if (typeof first?.status !== 'number') return;
-  return BLOCKING_REQUEST_LABELS.has(decodeRequestStatus(first.status).label)
-    ? first.id
-    : undefined;
+    .sort((a, b) => a.id - b.id);
+
+  const [first] = sameQuality;
+  if (
+    mediaType === 'movie' &&
+    typeof first?.status === 'number' &&
+    BLOCKING_REQUEST_LABELS.has(decodeRequestStatus(first.status).label)
+  ) {
+    return first.id;
+  }
+
+  if ((is4k ? media?.status4k : media?.status) === SEERR_DELETED_STATUS) return;
+  return sameQuality.find((r) => r.isAutoRequest === true && r.requestedBy?.id === API_KEY_USER_ID)
+    ?.id;
 }
 
 /** `MediaInfo.requests[]`, or an empty list when the detail carries none (or no array). */
@@ -206,11 +326,9 @@ export function redactRootFolder(
 }
 
 /** Fully-redacted single-request projection — the shared shape behind seerr_request_status and the resource. */
-export interface DomainRequestDetail {
+export interface DomainRequestDetail extends DomainMediaStatuses, DomainDownloads {
   createdAt: string;
   is4k: boolean;
-  mediaStatus?: DecodedStatus;
-  mediaStatus4k?: DecodedStatus;
   mediaType: 'movie' | 'tv';
   requestedBy: DomainUser;
   requestId: number;
@@ -230,16 +348,18 @@ export interface DomainRequestDetail {
  * tokens, and paths are dropped by omission. `routing` carries names/IDs only.
  * `title` is never set here — request objects have no title field, so it is
  * joined from the media detail endpoint by `hydrateRequestTitle` (`titles.ts`),
- * keeping this projection sync and I/O-free.
- * `stateGuidance` reads `status4k` for a 4K request and `status` otherwise.
+ * keeping this projection sync and I/O-free; `flavor` comes from `resolveFlavor`.
+ * `stateGuidance` reads the 4K status and queue for a 4K request, and the non-4K
+ * ones otherwise.
  */
-export function projectRequestDetail(raw: RawMediaRequest): DomainRequestDetail {
+export function projectRequestDetail(
+  raw: RawMediaRequest,
+  flavor?: SeerrFlavor,
+): DomainRequestDetail {
   const mediaType: 'movie' | 'tv' = raw.type === 'tv' ? 'tv' : 'movie';
   const requestStatus = decodeRequestStatus(raw.status ?? 1);
-  const mediaStatus =
-    typeof raw.media?.status === 'number' ? decodeMediaStatus(raw.media.status) : undefined;
-  const mediaStatus4k =
-    typeof raw.media?.status4k === 'number' ? decodeMediaStatus(raw.media.status4k) : undefined;
+  const statuses = redactMediaStatuses(raw.media, flavor);
+  const downloads = redactDownloads(raw.media);
   const seasons = normalizeSeasons(raw);
   const is4k = raw.is4k === true;
   /**
@@ -247,8 +367,10 @@ export function projectRequestDetail(raw: RawMediaRequest): DomainRequestDetail 
    * lives on `status4k` — the non-4K `status` describes a separate pipeline and
    * commonly sits at `unknown` while the 4K copy is already processing.
    */
-  const availability = is4k && mediaStatus4k ? mediaStatus4k : mediaStatus;
-  const guidance = stateGuidanceFor(requestStatus, availability);
+  const availability = (is4k && statuses.mediaStatus4k) || statuses.mediaStatus;
+  const queueField = is4k ? 'downloads4k' : 'downloads';
+  const queued = (downloads[queueField] ?? []).some((d) => mayCover(d, seasons));
+  const guidance = stateGuidanceFor(requestStatus, availability, queued ? queueField : undefined);
   const tmdbId = raw.media?.tmdbId;
 
   return {
@@ -256,8 +378,8 @@ export function projectRequestDetail(raw: RawMediaRequest): DomainRequestDetail 
     mediaType,
     ...(typeof tmdbId === 'number' ? { tmdbId } : {}),
     requestStatus,
-    ...(mediaStatus ? { mediaStatus } : {}),
-    ...(mediaStatus4k ? { mediaStatus4k } : {}),
+    ...statuses,
+    ...downloads,
     is4k,
     ...(seasons.length > 0 ? { seasons } : {}),
     requestedBy: raw.requestedBy ? redactUser(raw.requestedBy) : { id: 0, displayName: 'Unknown' },
@@ -273,36 +395,79 @@ export function projectRequestDetail(raw: RawMediaRequest): DomainRequestDetail 
 }
 
 /**
- * Derive a next-step hint from the decoded request status plus the availability
- * that tracks THIS request (`status4k` for a 4K request, `status` otherwise).
- * Guidance only — never an ETA.
+ * Whether a download can belong to a request for `seasons`. A movie download, a TV one
+ * whose episodes are unknown, and any download under a request that lists no seasons
+ * can't be ruled out, so they count.
+ */
+function mayCover(download: DomainDownload, seasons: number[]): boolean {
+  if (seasons.length === 0 || !download.episodes) return true;
+  return download.episodes.some((e) => seasons.includes(e.seasonNumber));
+}
+
+/**
+ * Why an approved request can have nothing in the queue. An empty list is normal, and
+ * it isn't proof either: Seerr asks each service for its queue without a page size and
+ * gets the default first page of 10.
+ */
+const NO_DOWNLOAD_NOTE =
+  'Seerr shows no download for this request, which is normal while no release has been found or an imported file waits for the next library scan. Seerr reads only the first 10 queue records of each service, so a download can also be missing here.';
+
+/**
+ * A completed request's hint. Seerr leaves the request `completed` when its media is later
+ * deleted or its title blocklisted, so only the media label says the copy may be gone.
+ */
+function completedGuidance(availability: DecodedStatus | undefined): string {
+  switch (availability?.label) {
+    case 'deleted':
+      return 'This request completed, but the media has since been deleted. Request it again only if it should come back.';
+    case 'blocklisted':
+      return 'This request completed, but the title has since been blocklisted, so Seerr refuses new requests for it.';
+    case 'blocklisted_or_deleted':
+      return 'This request completed, but the title has since been deleted or blocklisted. Request it again only if it should come back; Seerr refuses a blocklisted title.';
+    default:
+      return 'This request is complete. The media should be available to watch.';
+  }
+}
+
+/**
+ * Derive a next-step hint from the decoded request status, the availability that
+ * tracks THIS request (`status4k` for a 4K request, `status` otherwise), and the
+ * output field holding a download for it, if any. Says something is in the queue only
+ * when that field shows it.
  */
 function stateGuidanceFor(
   requestStatus: DecodedStatus,
   availability: DecodedStatus | undefined,
+  queueField: keyof DomainDownloads | undefined,
 ): string | undefined {
   switch (requestStatus.label) {
     case 'pending':
-      return 'Awaiting approval in Seerr. An operator must approve it before it downloads.';
+      return queueField
+        ? `Awaiting approval in Seerr, though Radarr/Sonarr already has this title in its queue. ${queueField} shows the state and progress.`
+        : 'Awaiting approval in Seerr. An operator must approve it before it downloads.';
     case 'declined':
       return 'This request was declined in Seerr. Re-request only if the decision should change.';
     case 'failed':
       return 'This request failed in Seerr. Retry it from the Seerr UI; the API does not expose a retry.';
     case 'completed':
-      return 'This request is complete. The media should be available to watch.';
+      return completedGuidance(availability);
     case 'approved':
       break;
     default:
       return;
   }
+  if (availability?.label === 'available') return 'Media is available to watch.';
+  if (queueField) {
+    return availability?.label === 'partially_available'
+      ? `Some of this title is available, and Radarr/Sonarr has more in its queue. ${queueField} shows the state and progress.`
+      : `Approved, and Radarr/Sonarr has this title in its queue. ${queueField} shows the state and progress.`;
+  }
   switch (availability?.label) {
     case 'processing':
     case 'pending':
-      return 'Approved and downloading via Radarr/Sonarr. Check back shortly.';
+      return `Approved. ${NO_DOWNLOAD_NOTE}`;
     case 'partially_available':
-      return 'Some media is available; the rest is still downloading.';
-    case 'available':
-      return 'Media is available to watch.';
+      return `Approved, and some of this title is available. ${NO_DOWNLOAD_NOTE}`;
     case 'unknown':
       return 'Approved, but no download has started — if it stays stuck, retry the request in the Seerr UI.';
     default:

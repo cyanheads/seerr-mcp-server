@@ -497,6 +497,21 @@ describe('SeerrService', () => {
     await expect(ctx.state.get(items[0]!.key)).resolves.toMatchObject({ movie4kEnabled: true });
   });
 
+  it('reads /settings/public once when maxRetries is 0, and caches nothing on failure', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(503, { message: 'temporarily down' }));
+    const ctx = createMockContext({ tenantId: 'test' });
+
+    await expect(getSeerrService().getPublicSettings(ctx, { maxRetries: 0 })).rejects.toMatchObject(
+      { code: JsonRpcErrorCode.ServiceUnavailable },
+    );
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    fetchMock.mockImplementation(async () => jsonResponse(200, { initialized: true }));
+    await expect(getSeerrService().getPublicSettings(ctx, { maxRetries: 0 })).resolves.toEqual({
+      initialized: true,
+    });
+  });
+
   it('re-fetches /settings/public on forceRefresh', async () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse(200, { movie4kEnabled: true, mediaServerType: 2 }),

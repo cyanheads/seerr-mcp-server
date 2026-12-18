@@ -83,14 +83,39 @@ Verified against the OpenAPI spec (`MediaRequest.status`, `MediaInfo.status` des
 | 3 | `processing` |
 | 4 | `partially_available` |
 | 5 | `available` |
-| 6 | `blocklisted` |
+| 6 | `blocklisted` on Seerr and Jellyseerr, `deleted` on Overseerr, `blocklisted_or_deleted` when the flavor isn't established |
 | 7 | `deleted` |
 
-> `BLOCKLISTED` was inserted at 6, shifting `DELETED` to 7 — mapping 6 to `deleted` mislabels a blocklisted item and leaves a deleted item `unrecognized`.
+> Jellyseerr 2.0 inserted `BLOCKLISTED` at 6, and 2.6 added `DELETED` at 7. Overseerr has no blocklist: its enum ends at `DELETED = 6`, and it never sends 7.
 
-Decoding is a pure `src/services/seerr/status.ts` helper: `decodeRequestStatus(n)` / `decodeMediaStatus(n)` → `{ raw: number, label: string }`. Unknown numbers map to `{ raw: n, label: 'unrecognized' }` rather than throwing — Seerr could add a status code; the agent should still see the raw value. Every tool output that includes a status uses an object `{ raw, label }`, never a bare number or bare string.
+**Flavor.** Version numbers overlap across the two, so `/status` can't tell them apart. `/settings/public` can: every Jellyseerr and Seerr release sends a numeric `mediaServerType`, and Overseerr never does, while `initialized` is on all of them. `flavor.ts` reads a numeric `mediaServerType` as Seerr, a payload with only `initialized` as Overseerr, and anything else as not established. The settings are read only when a payload holds a raw 6, through the settings cache, so no other call gains a request. The read gets one attempt, and its failure leaves the label at `blocklisted_or_deleted` instead of failing the call; only the caller's own cancellation is rethrown.
 
-`mediaServerType` (settings): `1=Plex`, `2=Jellyfin`, `3=Emby` — decoded in `seerr_service_options` to a `mediaServer` label.
+Decoding is a pure `src/services/seerr/status.ts` helper: `decodeRequestStatus(n)` / `decodeMediaStatus(n, flavor?)` → `{ raw: number, label: string }`. Unknown numbers map to `{ raw: n, label: 'unrecognized' }` rather than throwing — Seerr could add a status code; the agent should still see the raw value. Every tool output that includes a status uses an object `{ raw, label }`, never a bare number or bare string.
+
+`mediaServerType` (settings): `1=Plex`, `2=Jellyfin`, `3=Emby` — decoded in `seerr_service_options` to a `mediaServer` label. Overseerr sends no `mediaServerType` and supports only Plex, so it reads `plex`.
+
+---
+
+## Download progress
+
+Seerr copies each configured Radarr/Sonarr service's queue about once a minute and attaches the matching records to the title, as `downloadStatus` (regular copy) and `downloadStatus4k` on `mediaInfo` and `request.media`. `redactDownloads` (`normalizers.ts`) projects them to `downloads` and `downloads4k`, beside each status pair on `seerr_get_media` (inside `availability`), `seerr_list_requests`, `seerr_request_status`, and the resource. `downloads.ts` owns the output fields and their rendering. `seerr_search_media` leaves them out.
+
+```ts
+downloads?: {                      // omitted when Seerr shows none
+  status?: string;                 // as Radarr/Sonarr reports it, e.g. "downloading"
+  percent?: number;                // floored to one decimal, so an unfinished download never reads 100
+  sizeBytes?: number;
+  sizeLeftBytes?: number;
+  timeLeft?: string;               // [days.]hh:mm:ss
+  estimatedCompletionTime?: string;
+  episodes?: { seasonNumber: number; episodeNumber: number }[];
+}[]
+```
+
+- **A season pack is one entry.** Sonarr queues one record per episode, each carrying the whole pack's size. Records sharing a `downloadId` (Overseerr sends none, so the release name stands in for records that name an episode) collapse into one entry with `episodes[]`; adding their sizes would count the pack once per episode.
+- **Every field is optional.** Seerr can send a null estimate, no time left, or a size of 0 (a magnet still fetching its metadata), and each is omitted rather than defaulted. A value of the wrong type is dropped too, so a bad queue record never fails the read it arrived with.
+- **Absence proves nothing.** Seerr reads only the first 10 queue records of each service, none from a service with scanning off, and keeps its last copy while a service is unreachable. A pack uses one record per episode, so a large one lists only some of its episodes. The field description and `stateGuidance` both say a download can be missing.
+- **Release names, download hashes, and queue IDs are dropped.**
 
 ---
 
@@ -218,6 +243,7 @@ z.object({
     tracked: z.boolean().describe('True when Seerr tracks this title.'),
     status: StatusRef.describe('Decoded availability {raw,label}.'),
     status4k: StatusRef.optional().describe('Decoded 4K availability when 4K is enabled.'),
+    ...downloadFields, // downloads?, downloads4k? (Download progress)
     openRequest: z.object({
       requestId: z.number().describe('ID of the latest request — pass to seerr_request_status.'),
       status: StatusRef.describe('Decoded request status {raw,label}.'),
@@ -268,7 +294,7 @@ The service maps upstream **HTTP 500 with body `Unable to retrieve movie.`** →
 z.object({
   filter: z.enum(['all','approved','available','pending','processing','unavailable','failed','deleted','completed'])
     .default('all')
-    .describe('Lifecycle filter. "pending" = awaiting approval; "processing" = downloading; "available" = ready to watch; "failed" = needs retry in Seerr. "deleted" and "completed" need Seerr, Jellyseerr 2.6+, or Overseerr 1.35+.'),
+    .describe('Lifecycle filter. "pending" = awaiting approval; "processing" = approved but not fully available yet, downloading or not; "available" = ready to watch; "failed" = needs retry in Seerr. "deleted" and "completed" need Seerr, Jellyseerr 2.6+, or Overseerr 1.35+.'),
   mediaType: z.enum(['movie','tv','all']).default('all')
     .describe('Restrict to movies, TV, or both. "movie" and "tv" need Seerr or Jellyseerr 2.6+; Overseerr rejects them, so use "all" there.'),
   requestedById: z.number().int().positive().optional()
@@ -297,6 +323,7 @@ z.object({
     requestStatus: StatusRef.describe('Decoded request status {raw,label}.'),
     mediaStatus: StatusRef.optional().describe('Decoded availability of the non-4K copy {raw,label} (from media.status).'),
     mediaStatus4k: StatusRef.optional().describe('Decoded availability of the 4K copy {raw,label} (from media.status4k). The 4K copy downloads through a separate Radarr/Sonarr service, so this is the field that tracks an is4k request.'),
+    ...downloadFields, // downloads?, downloads4k? (Download progress)
     is4k: z.boolean().describe('Whether this is a 4K request.'),
     seasons: z.array(z.number()).optional().describe('Requested season numbers (TV); empty array or omitted for movies or full-series requests.'),
     requestedBy: z.object({
@@ -434,7 +461,7 @@ errors: [
     recovery: 'Drop season 0 from the list, or confirm specialEpisodesEnabled via seerr_service_options first.' },
   { reason: 'duplicate_request', code: JsonRpcErrorCode.InvalidParams,
     when: 'Seerr refuses the POST with HTTP 409 because a request for this title at the same quality already exists.',
-    recovery: 'Track the request numbered in the message (#N, also existingRequestId) with seerr_request_status instead of re-requesting; when the message names no request number, read the title\'s latest request with seerr_get_media.' },
+    recovery: 'Track the request numbered in the message (#N, also existingRequestId) with seerr_request_status instead of re-requesting; for TV, its seasons show what it covers. When the message names no request number, read the title\'s latest request with seerr_get_media.' },
   { reason: 'no_seasons_available', code: JsonRpcErrorCode.InvalidParams,
     when: 'Seerr answers the POST with HTTP 202 and creates nothing, because every requested season is already requested or available at this quality, or (seasons "all" on Seerr 3.5+) has no episodes listed yet.',
     recovery: 'Nothing was created. Check seerr_get_media or seerr_list_requests for the request or availability that already covers those seasons; seerr_get_media also lists each season\'s episode count.' },
@@ -443,7 +470,7 @@ errors: [
     recovery: 'Re-run with mode:request and confirm if you intend to submit.' },
 ]
 ```
-Validation errors (4K, seasons) are caught **locally before the POST** using the cached settings — the agent gets an actionable error without a failed write. The service classifies the POST's outcome from the endpoint and HTTP status, without matching Seerr's error body, and no Seerr error body reaches output: HTTP 409 → `duplicate_request`, HTTP 202 → `no_seasons_available` (thrown by `SeerrService.createRequest`, not a handler `ctx.fail`). The handler names the blocker, as `#N` in the message and as `existingRequestId`, by mirroring Seerr's duplicate check: for a movie, the lowest-`id` request in the resolved `mediaInfo.requests` at the submitted quality (Seerr's first row; the array arrives unordered), named only while it is pending, approved, or failed. Seerr's other 409 rule, a same-user auto-request at that quality, accounts for every TV refusal and for a movie whose first request is declined or completed; the handler doesn't attribute it, so `existingRequestId` is omitted and the message names no number. A 2xx answer without a numeric request `id` is a `SerializationError` (it carries a hint to read the title's latest request with `seerr_get_media` before submitting again), so `created` always holds a request the caller can track.
+Validation errors (4K, seasons) are caught **locally before the POST** using the cached settings — the agent gets an actionable error without a failed write. The service classifies the POST's outcome from the endpoint and HTTP status, without matching Seerr's error body, and no Seerr error body reaches output: HTTP 409 → `duplicate_request`, HTTP 202 → `no_seasons_available` (thrown by `SeerrService.createRequest`, not a handler `ctx.fail`). The handler names the blocker, as `#N` in the message and as `existingRequestId`, by mirroring Seerr's two duplicate rules over the resolved `mediaInfo.requests` at the submitted quality, in Seerr's order. First, for a movie, the lowest-`id` request (Seerr's first row; the array arrives unordered), while it is pending, approved, or failed. Then, for a movie or TV, an auto-request held by the submitting user, in any state and for any seasons, unless the media at that quality is `deleted` (raw 7; Overseerr has no such exemption and never sends 7). The submitting user is ID 1 on both flavors, because this server sends the API key and no user identity. When neither rule points at a request, `existingRequestId` is omitted and the message names no number. A 2xx answer without a numeric request `id` is a `SerializationError` (it carries a hint to read the title's latest request with `seerr_get_media` before submitting again), so `created` always holds a request the caller can track.
 
 **Annotations:** `{ destructiveHint: true, openWorldHint: true, idempotentHint: false }`.
 
@@ -475,6 +502,7 @@ z.object({
   requestStatus: StatusRef.describe('Decoded request status {raw,label}.'),
   mediaStatus: StatusRef.optional().describe('Decoded media availability {raw,label}.'),
   mediaStatus4k: StatusRef.optional().describe('Decoded 4K availability {raw,label} when applicable.'),
+  ...downloadFields, // downloads?, downloads4k? (Download progress)
   is4k: z.boolean().describe('Whether this is a 4K request.'),
   seasons: z.array(z.number()).optional().describe('Requested season numbers (TV).'),
   requestedBy: z.object({
@@ -504,7 +532,7 @@ errors: [
 
 **Annotations:** `{ readOnlyHint: true, openWorldHint: true }`.
 
-**Field-shape notes (live):** `routing.profileName` should be declared **optional** — the field is `null` on the `GET /request/{id}` response in live probes (present at the list level but null here). Declare `routing.profileName` as `z.string().optional()`. `title` is not present on the request object — it is joined from the media endpoint on every call here (one request, one extra read, so no opt-in flag), and stays `optional` because a request with no `media.tmdbId`, or a failed lookup, degrades to no title rather than an error. `request.type` (not `mediaType`) is the raw field name. `modifiedBy` is present and must also be projected through the redaction normalizer (same PII as `requestedBy`). `stateGuidance` is derived locally from the decoded request status plus the availability that tracks the request — `media.status4k` when `is4k` is true, `media.status` otherwise, since the two resolutions download through separate Radarr/Sonarr services. It is *guidance*, not a fabricated fact; it never claims an ETA the API doesn't provide.
+**Field-shape notes (live):** `routing.profileName` should be declared **optional** — the field is `null` on the `GET /request/{id}` response in live probes (present at the list level but null here). Declare `routing.profileName` as `z.string().optional()`. `title` is not present on the request object — it is joined from the media endpoint on every call here (one request, one extra read, so no opt-in flag), and stays `optional` because a request with no `media.tmdbId`, or a failed lookup, degrades to no title rather than an error. `request.type` (not `mediaType`) is the raw field name. `modifiedBy` is present and must also be projected through the redaction normalizer (same PII as `requestedBy`). `stateGuidance` is derived locally from the decoded request status plus the availability that tracks the request — `media.status4k` when `is4k` is true, `media.status` otherwise, since the two resolutions download through separate Radarr/Sonarr services. An approved request with a queue record on that track (for TV, one covering a requested season, or one that names no episode) is told that Radarr/Sonarr has the title queued and which field holds the progress. One without is told that this is normal, and why a download can also be missing. A pending request whose title is already queued is told so, since approval is no longer what the download waits for. A completed request whose media has since been deleted, or whose title has been blocklisted, is told which, and that Seerr refuses a blocklisted title. It is *guidance*, not a fabricated fact: the only time estimate is the one Radarr/Sonarr reports in `downloads`.
 
 **Output fix — `routing.profileName` must be optional:**
 ```ts
@@ -582,7 +610,9 @@ z.object({
 Single service, init/accessor pattern (`getSeerrService()`), initialized in `setup()`. One upstream API → one service. Internal structure:
 
 - `seerr-service.ts` — the client: typed methods (`search`, `getMovie`, `getTv`, `getSeason`, `listRequests`, `getRequest`, `createRequest`, `getRadarrServices`, `getRadarrDetail`, `getSonarrServices`, `getSonarrDetail`, `getPublicSettings`, `getStatus`). Each wraps plain `fetch` + `withRetry` (`@cyanheads/mcp-ts-core/utils`) — **not** `fetchWithTimeout`, whose SSRF guard would block the private LAN/Tailscale address and whose thrown error hides the response body the not-found classifier reads. The timeout comes from `AbortSignal.timeout` instead.
-- `status.ts` — pure status decoders (`decodeRequestStatus`, `decodeMediaStatus`, `decodeMediaServer`) returning `{ raw, label }`.
+- `status.ts` — pure status decoders: `decodeRequestStatus` and `decodeMediaStatus` return `{ raw, label }`, and `decodeMediaServer` returns the media server's name.
+- `flavor.ts` — tells Overseerr from Seerr/Jellyseerr by the public settings, for the one media status code that differs between them.
+- `downloads.ts` — the `downloads` / `downloads4k` output fields and their `format()` lines.
 - `normalizers.ts` — raw→domain projection, including the `User`→`{id,displayName}` and path/URL redaction. The single choke point for PII/infra stripping.
 - `titles.ts` — the request→title join (`resolveTitles` for a page, `hydrateRequestTitle` for one record). Request objects carry no title, so this reads `getMovie`/`getTv` and keeps only the title string. De-duplicates by `(mediaType, tmdbId)`, caps concurrency, and makes every leg single-attempt; a failed or impossible lookup yields no title rather than an error.
 - `types.ts` — raw upstream types (hand-written from spec + live probes) and domain types.
@@ -718,7 +748,7 @@ The OpenAPI spec lags the running API in several places — the design follows t
 - **No `userId` impersonation.** Requests are created as the API key's user; the design never sets the `userId` POST field. Multi-user request attribution is out of scope (and an admin concern).
 - **4K and partial-request capability are instance-dependent.** The tool validates against `/settings/public`, but if an operator changes settings, the short-TTL cache may briefly lag (acceptable — Seerr re-validates on the POST and the typed error surfaces it).
 - **No native batch.** Seerr's GETs are single-ID; N titles = N calls. The surface mitigates by enriching search/get with availability inline (no follow-up needed to see status).
-- **Request ETA is not available.** `stateGuidance` offers next-step advice (pending/processing/failed) but never fabricates a completion time the API doesn't provide.
+- **Download progress is only as complete as Seerr's copy of the queue.** Seerr reads the first 10 queue records of each service about once a minute, so a busy queue can hide a download. Time estimates come from Radarr/Sonarr and are passed through; the server computes none.
 - **Hostability blocked by design.** Per-user base URLs + keys + a stronger human-approval model would be required to host publicly; local stdio is the right shape.
 - **`title` not on request objects.** Neither `GET /request` (list) nor `GET /request/{id}` returns a `title` field — the media nested object only carries `tmdbId`, `mediaType`, and status fields, so a title costs a secondary `GET /movie/{tmdbId}` or `GET /tv/{tmdbId}`. The single-request surfaces pay it on every read; the list gates it behind `includeTitles` and de-duplicates, so the flag's real cost is one call per *distinct* title on the page, not per row. `title` stays optional everywhere — `media.tmdbId` is not guaranteed, and a failed lookup degrades rather than erroring.
 - **`languageProfileId` is a no-op on Sonarr v4.** The field is accepted by the POST but has no effect. The design exposes it as an override for completeness (useful for Sonarr v3 instances), but `seerr_service_options` correctly reports `languageProfiles: null` for v4.

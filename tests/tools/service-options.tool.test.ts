@@ -8,7 +8,7 @@
  * @module tests/tools/service-options.tool.test
  */
 
-import { createMockContext, getEnrichment } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readHeadings } from '../helpers/commonmark.js';
 
@@ -90,6 +90,23 @@ describe('seerr_service_options', () => {
     const json = JSON.stringify(result);
     expect(json).not.toContain('VAPID-PUBLIC-KEY-SECRET');
     expect(json).not.toContain('plex-uuid-secret');
+  });
+
+  it('reports plex on Overseerr, whose settings carry no mediaServerType', async () => {
+    service.getPublicSettings.mockResolvedValue({ initialized: true, movie4kEnabled: false });
+    const result = await runToolContract(serviceOptionsTool, {});
+    expect(result.structuredContent).toMatchObject({ instance: { mediaServer: 'plex' } });
+    expect(readHeadings((result.content[0] as { text: string }).text)[0]).toBe(
+      'Seerr 3.3.0 — plex',
+    );
+  });
+
+  it('leaves the media server unrecognized when the settings could not be read', async () => {
+    service.getPublicSettings.mockRejectedValue(new Error('boom'));
+    const ctx = createMockContext({ tenantId: 'test' });
+    const result = await serviceOptionsTool.handler(serviceOptionsTool.input.parse({}), ctx);
+    expect(result.instance.mediaServer).toBe('unrecognized');
+    expect(getEnrichment(ctx).notice).toContain('Instance settings unavailable');
   });
 
   it('REDACTS filesystem paths by default (no root folders, no activeDirectory)', async () => {

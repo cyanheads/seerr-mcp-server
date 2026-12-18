@@ -33,12 +33,34 @@ export interface RawUser {
 }
 
 /**
+ * Raw `DownloadingItem`: one Radarr/Sonarr queue record as Seerr's download tracker
+ * relays it. Leaks `title` (the release name) and `downloadId` (the download client's
+ * hash, which Overseerr doesn't send). Sonarr sends a season pack as one record per
+ * episode, each carrying the whole pack's size. `estimatedCompletionTime` is null when
+ * the service gave none.
+ */
+export interface RawDownloadingItem {
+  downloadId?: string | undefined;
+  episode?: { seasonNumber?: number; episodeNumber?: number; [key: string]: unknown } | undefined;
+  estimatedCompletionTime?: string | null | undefined;
+  size?: number;
+  sizeLeft?: number;
+  status?: string;
+  timeLeft?: string | undefined;
+  title?: string | undefined;
+  [key: string]: unknown;
+}
+
+/**
  * Raw `MediaInfo` nested on search results, movie/TV detail, and request `media`.
  * Leaks `serviceUrl`/`serviceUrl4k` (internal host:port), `jellyfinMediaId`,
- * `ratingKey`, etc. — only `status`/`status4k`/`tmdbId`/`mediaType` are read.
+ * `ratingKey`, etc. — only the fields named here are read, and the two download
+ * lists only through `redactDownloads`.
  * `requests[]` is present ONLY on movie/TV detail, never on search results.
  */
 export interface RawMediaInfo {
+  downloadStatus?: RawDownloadingItem[];
+  downloadStatus4k?: RawDownloadingItem[];
   id?: number;
   mediaType?: string;
   requests?: RawMediaRequest[];
@@ -159,10 +181,15 @@ export interface RawRequestListResponse {
   results?: RawMediaRequest[];
 }
 
-/** Raw `/settings/public`. Drives capability + validation; `vapidPublic`/`plexClientIdentifier` are stripped from output. */
+/**
+ * Raw `/settings/public`. Drives capability + validation; `vapidPublic`/`plexClientIdentifier`
+ * are stripped from output. `mediaServerType` is absent on Overseerr; `initialized` is on
+ * every flavor (`flavor.ts`).
+ */
 export interface RawPublicSettings {
   applicationTitle?: string;
   enableSpecialEpisodes?: boolean;
+  initialized?: boolean;
   mediaServerType?: number;
   movie4kEnabled?: boolean;
   partialRequestsEnabled?: boolean;

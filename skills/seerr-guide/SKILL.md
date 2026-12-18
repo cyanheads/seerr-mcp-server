@@ -4,12 +4,12 @@ description: Judgment for the seerr_* tools on a self-hosted Seerr/Jellyseerr/Ov
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
 
-The server works one self-hosted Seerr instance (`SEERR_BASE_URL` plus `SEERR_API_KEY`): look up titles, read availability and request state, and create requests that Seerr routes to Radarr (movies) or Sonarr (TV). It never contacts Radarr, Sonarr, or the media server, and it reports no download progress or ETA.
+The server works one self-hosted Seerr instance (`SEERR_BASE_URL` plus `SEERR_API_KEY`): look up titles, read availability and request state, and create requests that Seerr routes to Radarr (movies) or Sonarr (TV). It never contacts Radarr, Sonarr, or the media server. Download progress is Seerr's own copy of their queues, refreshed about once a minute (gate 8).
 
 It cannot approve or decline a request, retry a failed one, edit or delete a request, delete media, or change users and settings. When the answer needs one of those, say it has to be done in the Seerr web UI by someone with that permission; don't promise it.
 
@@ -26,11 +26,11 @@ For catalog questions (what else is like X, who stars in it), a TMDB catalog ser
 
 ## Gates
 
-1. **Read the track that matches the request's quality.** Seerr tracks the regular copy and the 4K copy separately: `status` and `mediaStatus` describe the regular one, `status4k` and `mediaStatus4k` the 4K one. Having it in 4K says nothing about the regular copy, and the reverse is also true. For a 4K request, judge progress by `mediaStatus4k`.
+1. **Read the track that matches the request's quality.** Seerr tracks the regular copy and the 4K copy separately: `status` and `mediaStatus` describe the regular one, `status4k` and `mediaStatus4k` the 4K one. Having it in 4K says nothing about the regular copy, and the reverse is also true. For a 4K request, judge progress by `mediaStatus4k` and `downloads4k`.
 
 2. **`tracked: false` means Seerr has no record of the title.** Nobody has requested it and Seerr hasn't seen it in the library. Search results omit `availability` for an untracked title; `seerr_get_media` reports it as `unknown (1)`, which here means "no record", not "state can't be determined".
 
-3. **`openRequest` and `existingRequest` are only the most recent request.** They report the latest request for the title at any quality and in any state, completed and declined included. The label "open" doesn't mean it is still open, so read its `status` and `is4k` before you say a request is pending. For a movie, Seerr refuses another request at the same quality while the title's first request at that quality is pending, approved, or failed. Once that one is declined or completed, it accepts new ones, even beside a later request that is still pending. Seerr also refuses any request, movie or TV, at a quality where the API key's account already holds an auto-request for the title.
+3. **`openRequest` and `existingRequest` are only the most recent request.** They report the latest request for the title at any quality and in any state, completed and declined included. The label "open" doesn't mean it is still open, so read its `status` and `is4k` before you say a request is pending. For a movie, Seerr refuses another request at the same quality while the title's first request at that quality is pending, approved, or failed. Once that one is declined or completed, it accepts new ones, even beside a later request that is still pending. Seerr also refuses any request, movie or TV, at a quality where the API key's account (gate 6) already holds an auto-request for the title, such as one from its watchlist sync. For TV that covers the whole show: one auto-requested season blocks every other season at that quality from this server, so those have to be requested in the Seerr web UI by another user.
 
 4. **Season-level state isn't exposed.** `seerr_get_media` lists each season's episode count, but not its availability or request state. A show reads `partially_available` as a whole. The seasons already asked for appear in each request's `seasons` (from `seerr_request_status` or the list rows). When a TV request arrives, Seerr drops any season that is already requested or available and requests the rest. If no season is left, it creates nothing and the submit returns `no_seasons_available`, not a `created.requestId`. Only a response that carries `created.requestId` means a new request exists.
 
@@ -42,9 +42,11 @@ For catalog questions (what else is like X, who stars in it), a TMDB catalog ser
 
 7. **After a refused or failed submit, check before retrying.** A submit is attempted once, with no automatic retry.
    - **HTTP 403:** Seerr refused it for permission, quota, or a blocklisted title. The server withholds Seerr's reason, so don't guess which one.
-   - **`duplicate_request`:** Seerr refused it as a duplicate at the same quality (gate 3). When the message names a request number (`#N`, also `existingRequestId`), track that request with `seerr_request_status`; when it names none, as for every TV refusal, read the title's latest request with `seerr_get_media`.
+   - **`duplicate_request`:** Seerr refused it as a duplicate at the same quality (gate 3). When the message names a request number (`#N`, also `existingRequestId`), track that request with `seerr_request_status`; for TV, compare its `seasons` with what the user asked for, because it can block seasons it doesn't cover. When the message names none, read the title's latest request with `seerr_get_media`.
    - **`no_seasons_available`:** every requested season is already requested or available at this quality, or, for `"all"` on Seerr 3.5+, has no episodes listed yet; nothing was created (gate 4).
    - **Timeout, 5xx, or a success answer with no request ID:** the request may have been created anyway. Read `seerr_get_media` and its `openRequest` before you submit again.
+
+8. **`downloads` shows progress; its absence proves nothing.** `downloads` (regular) and `downloads4k` carry the state, percent, size, and time left of what Radarr/Sonarr has queued for the title. They are omitted when Seerr shows nothing, which is normal while no release has been found or an imported file waits for the next library scan. Seerr reads only the first 10 queue records of each service, so don't tell the user that nothing is downloading. On a show they cover any season: match `episodes` to the season the user asked about. Each episode of a pack is one of those 10 records, so a pack can hold more episodes than it lists.
 
 ## Workflows
 
@@ -60,8 +62,10 @@ For catalog questions (what else is like X, who stars in it), a TMDB catalog ser
 |:--------|:------|:----------------------|
 | `pending` | any | Waiting for an operator to approve it in Seerr. This server can't approve. |
 | `approved` | `unknown` | Nothing has started. If it stays that way, an operator retries it in Seerr. |
-| `approved` | `pending` / `processing` / `partially_available` | With Radarr/Sonarr; `partially_available` means some of it is already watchable. No progress or ETA is available here. |
+| `approved` | `pending` / `processing` / `partially_available` | With Radarr/Sonarr; `partially_available` means some of it is already watchable. Report `downloads` when it is there; when it isn't, say Seerr shows no download yet (gate 8). |
 | `approved` / `completed` | `available` | Seerr considers it done. If the user still can't find it, the cause is on the media server, outside this server's reach. |
+| `completed` | `deleted` | It was delivered, then removed from the library. Request it again only if the user wants it back. |
+| `completed` | `blocklisted` | It was delivered, then the title was blocklisted. Seerr refuses new requests for it. `blocklisted_or_deleted` means the instance's settings couldn't say which of the two it is. |
 | `failed` | any | Seerr couldn't hand it off. An operator retries it from the Seerr UI; this server has no retry. |
 | `declined` | any | An operator declined it. Request again only if the user wants the decision revisited. |
 

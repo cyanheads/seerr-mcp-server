@@ -1,8 +1,9 @@
 /**
  * @fileoverview Tests for the pure status decoders. Verifies the request (1–5) and
  * media (1–7) decodings against Seerr's `MediaRequestStatus` / `MediaStatus` enums,
- * the media-server map, the `{ raw, label }` contract, and that unknown codes
- * degrade to `unrecognized` rather than throwing. The 4/5 request statuses and the
+ * the one code Overseerr numbers differently (6), the media server each flavor's
+ * settings describe, the `{ raw, label }` contract, and that unknown codes degrade
+ * to `unrecognized` rather than throwing. The 4/5 request statuses and the
  * 6=blocklisted / 7=deleted media statuses are confirmed against live Seerr 3.3.0.
  * @module tests/services/seerr/status.test
  */
@@ -37,8 +38,23 @@ describe('decodeMediaStatus', () => {
     expect(decodeMediaStatus(3).label).toBe('processing');
     expect(decodeMediaStatus(4).label).toBe('partially_available');
     expect(decodeMediaStatus(5).label).toBe('available');
-    expect(decodeMediaStatus(6).label).toBe('blocklisted');
+    expect(decodeMediaStatus(6, 'seerr').label).toBe('blocklisted');
     expect(decodeMediaStatus(7).label).toBe('deleted');
+  });
+
+  /** Overseerr has no blocklist, so its `DELETED` is the 6 that Seerr uses for `BLOCKLISTED`. */
+  it.each([
+    ['seerr', 'blocklisted'],
+    ['overseerr', 'deleted'],
+    [undefined, 'blocklisted_or_deleted'],
+  ] as const)('decodes 6 for flavor %s as %s', (flavor, label) => {
+    expect(decodeMediaStatus(6, flavor)).toEqual({ raw: 6, label });
+  });
+
+  it('decodes every other code the same on both flavors', () => {
+    for (const raw of [0, 1, 2, 3, 4, 5, 7, 8]) {
+      expect(decodeMediaStatus(raw, 'overseerr')).toEqual(decodeMediaStatus(raw, 'seerr'));
+    }
   });
 
   it('degrades unknown codes to unrecognized', () => {
@@ -47,11 +63,19 @@ describe('decodeMediaStatus', () => {
 });
 
 describe('decodeMediaServer', () => {
-  it('maps 1/2/3 to plex/jellyfin/emby', () => {
-    expect(decodeMediaServer(1)).toBe('plex');
-    expect(decodeMediaServer(2)).toBe('jellyfin');
-    expect(decodeMediaServer(3)).toBe('emby');
-    expect(decodeMediaServer(0)).toBe('unrecognized');
+  it('maps mediaServerType 1/2/3 to plex/jellyfin/emby', () => {
+    expect(decodeMediaServer({ mediaServerType: 1 })).toBe('plex');
+    expect(decodeMediaServer({ mediaServerType: 2 })).toBe('jellyfin');
+    expect(decodeMediaServer({ mediaServerType: 3 })).toBe('emby');
+    expect(decodeMediaServer({ mediaServerType: 4 })).toBe('unrecognized');
+  });
+
+  it('reads Overseerr, which sends no mediaServerType and supports only Plex, as plex', () => {
+    expect(decodeMediaServer({ initialized: true })).toBe('plex');
+  });
+
+  it('stays unrecognized for settings that establish no flavor', () => {
+    expect(decodeMediaServer({})).toBe('unrecognized');
   });
 });
 

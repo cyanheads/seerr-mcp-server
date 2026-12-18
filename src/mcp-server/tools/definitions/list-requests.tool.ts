@@ -14,14 +14,16 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { escapeMarkdownHeading } from '@/mcp-server/tools/escape-markdown-heading.js';
-import { normalizeSeasons, redactUser } from '@/services/seerr/normalizers.js';
-import { getSeerrService } from '@/services/seerr/seerr-service.js';
+import { downloadFields, downloadLines } from '@/services/seerr/downloads.js';
+import { resolveFlavor } from '@/services/seerr/flavor.js';
 import {
-  decodeMediaStatus,
-  decodeRequestStatus,
-  StatusRef,
-  statusText,
-} from '@/services/seerr/status.js';
+  normalizeSeasons,
+  redactDownloads,
+  redactMediaStatuses,
+  redactUser,
+} from '@/services/seerr/normalizers.js';
+import { getSeerrService } from '@/services/seerr/seerr-service.js';
+import { decodeRequestStatus, StatusRef, statusText } from '@/services/seerr/status.js';
 import { resolveTitles, type TitleKey, titleKeyOf } from '@/services/seerr/titles.js';
 
 /** Pluralize "request" for a notice count. */
@@ -32,7 +34,7 @@ function requestCount(n: number): string {
 export const listRequestsTool = tool('seerr_list_requests', {
   title: 'seerr-mcp-server: list requests',
   description:
-    'List recent media requests with their lifecycle status. Filter by status, media type, and requester; echoes the applied filters and decodes every numeric status. Pass a requestId from the results to seerr_request_status for full detail. Titles are not on request objects — set includeTitles to resolve them, or fetch one with seerr_get_media.',
+    'List recent media requests with their lifecycle status and any download progress. Filter by status, media type, and requester; echoes the applied filters and decodes every numeric status. Pass a requestId from the results to seerr_request_status for full detail. Titles are not on request objects — set includeTitles to resolve them, or fetch one with seerr_get_media.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     filter: z
@@ -49,7 +51,7 @@ export const listRequestsTool = tool('seerr_list_requests', {
       ])
       .default('all')
       .describe(
-        'Lifecycle filter. "pending" = awaiting approval; "processing" = downloading; "available" = ready to watch; "failed" = needs retry in Seerr. "deleted" and "completed" need Seerr, Jellyseerr 2.6+, or Overseerr 1.35+.',
+        'Lifecycle filter. "pending" = awaiting approval; "processing" = approved but not fully available yet, downloading or not; "available" = ready to watch; "failed" = needs retry in Seerr. "deleted" and "completed" need Seerr, Jellyseerr 2.6+, or Overseerr 1.35+.',
       ),
     mediaType: z
       .enum(['movie', 'tv', 'all'])
@@ -116,6 +118,7 @@ export const listRequestsTool = tool('seerr_list_requests', {
             mediaStatus4k: StatusRef.optional().describe(
               'Decoded availability of the 4K copy {raw,label} (from media.status4k). The 4K copy downloads through a separate Radarr/Sonarr service, so this is the field that tracks an is4k request.',
             ),
+            ...downloadFields,
             is4k: z.boolean().describe('Whether this is a 4K request.'),
             seasons: z
               .array(z.number())
@@ -171,9 +174,9 @@ export const listRequestsTool = tool('seerr_list_requests', {
       when: 'Seerr rejected the list query with HTTP 400: the instance is a version that does not accept the requested mediaType, sortDirection, or filter value.',
       /**
        * The first retry keeps `filter`: Overseerr 1.35 rejects `mediaType` but accepts
-       * "deleted", and its status 6 does not decode as deleted client-side. Seerr selects
-       * "failed" and "completed" on the request status, "deleted" on the media status
-       * (status4k for a 4K request).
+       * "deleted", so dropping both would lose a filter the instance supports. Seerr
+       * selects "failed" and "completed" on the request status, "deleted" on the media
+       * status (status4k for a 4K request).
        */
       recovery:
         'Retry with mediaType "all" and the default sortDirection, keeping filter. If that is rejected too and filter was "failed", "completed", or "deleted", retry with filter "all" and pick the rows yourself: "failed" and "completed" by each row\'s requestStatus, "deleted" by its mediaStatus (mediaStatus4k on an is4k row).',
@@ -217,6 +220,11 @@ export const listRequestsTool = tool('seerr_list_requests', {
         )
       : undefined;
 
+    const flavor = await resolveFlavor(
+      rows.map((r) => r.media),
+      seerr,
+      ctx,
+    );
     const requests = rows.map((r) => {
       const mediaType = typeOf(r);
       const seasons = normalizeSeasons(r);
@@ -225,18 +233,14 @@ export const listRequestsTool = tool('seerr_list_requests', {
         lookup && typeof tmdbId === 'number'
           ? lookup.titles.get(titleKeyOf(mediaType, tmdbId))
           : undefined;
-      const mediaStatus =
-        typeof r.media?.status === 'number' ? decodeMediaStatus(r.media.status) : undefined;
-      const mediaStatus4k =
-        typeof r.media?.status4k === 'number' ? decodeMediaStatus(r.media.status4k) : undefined;
       return {
         requestId: r.id,
         mediaType,
         ...(title ? { title } : {}),
         ...(typeof tmdbId === 'number' ? { tmdbId } : {}),
         requestStatus: decodeRequestStatus(r.status ?? 1),
-        ...(mediaStatus ? { mediaStatus } : {}),
-        ...(mediaStatus4k ? { mediaStatus4k } : {}),
+        ...redactMediaStatuses(r.media, flavor),
+        ...redactDownloads(r.media),
         is4k: r.is4k === true,
         ...(seasons.length > 0 ? { seasons } : {}),
         requestedBy: r.requestedBy ? redactUser(r.requestedBy) : { id: 0, displayName: 'Unknown' },
@@ -324,6 +328,7 @@ export const listRequestsTool = tool('seerr_list_requests', {
       );
       if (r.createdAt) facts.push(`**Created:** ${escapeMarkdownInline(r.createdAt)}`);
       lines.push(facts.join(' | '));
+      lines.push(...downloadLines(r));
       if (r.seasons && r.seasons.length > 0) lines.push(`**Seasons:** ${r.seasons.join(', ')}`);
       lines.push('');
     }

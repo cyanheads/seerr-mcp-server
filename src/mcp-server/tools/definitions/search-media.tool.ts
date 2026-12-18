@@ -10,6 +10,7 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { escapeMarkdownHeading } from '@/mcp-server/tools/escape-markdown-heading.js';
+import { resolveFlavor } from '@/services/seerr/flavor.js';
 import { redactAvailability } from '@/services/seerr/normalizers.js';
 import { getSeerrService } from '@/services/seerr/seerr-service.js';
 import { StatusRef, statusText } from '@/services/seerr/status.js';
@@ -150,6 +151,11 @@ export const searchMediaTool = tool('seerr_search_media', {
       .filter((r) => wanted.includes(r.mediaType));
 
     const limited = matches.slice(0, input.limit);
+    const flavor = await resolveFlavor(
+      limited.map((r) => r.mediaInfo),
+      seerr,
+      ctx,
+    );
     const results = limited.map((r) => {
       const isMovie = r.mediaType === 'movie';
       const tracked = r.mediaInfo !== undefined;
@@ -163,7 +169,7 @@ export const searchMediaTool = tool('seerr_search_media', {
         ...(r.overview?.trim() ? { overview: r.overview.trim() } : {}),
         ...(typeof r.voteAverage === 'number' ? { voteAverage: r.voteAverage } : {}),
         tracked,
-        ...(tracked && r.mediaInfo ? { availability: redactAvailability(r.mediaInfo) } : {}),
+        ...(r.mediaInfo ? { availability: redactAvailability(r.mediaInfo, flavor) } : {}),
       };
     });
 
