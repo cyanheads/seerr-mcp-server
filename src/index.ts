@@ -28,6 +28,8 @@ await createApp({
    * `seerr_request_media`; a stdio start is never refused.
    */
   sessionMode: { require: 'stateful' },
+  /** Off unless the user sets `MCP_USAGE_REPORTING=true`. */
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   instructions:
     'Local Seerr request workflow. Search first (seerr_search_media), confirm the exact title ' +
     '(seerr_get_media), then request via seerr_request_media — which defaults to mode:preview and ' +
