@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.2.2](changelog/0.2.x/0.2.2.md) — 2026-12-18
+
+Download progress on request and media reads, the auto-request named when duplicate_request refuses a submit, Overseerr's media status 6 read as deleted, and opt-in usage reports (off unless MCP_USAGE_REPORTING=true).
+
 ## [0.2.1](changelog/0.2.x/0.2.1.md) — 2026-11-19
 
 Typed refusals for Seerr's duplicate (409) and no-seasons (202) answers, request listing that works against Overseerr, a clear label and total for the latest request and search count, and headings that survive line breaks in upstream titles.

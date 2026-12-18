@@ -1,6 +1,6 @@
 # seerr-mcp-server - Directory Structure
 
-Generated on: 2026-11-19 13:09:18
+Generated on: 2026-12-18 12:56:37
 
 ```text
 seerr-mcp-server/
@@ -159,7 +159,9 @@ seerr-mcp-server/
 │   │       └── escape-markdown-heading.ts
 │   ├── services/
 │   │   └── seerr/
+│   │       ├── downloads.ts
 │   │       ├── errors.ts
+│   │       ├── flavor.ts
 │   │       ├── normalizers.ts
 │   │       ├── seerr-service.ts
 │   │       ├── status.ts
@@ -175,6 +177,7 @@ seerr-mcp-server/
 │   │   └── bundle-agent-docs.test.ts
 │   ├── services/
 │   │   └── seerr/
+│   │       ├── flavor.test.ts
 │   │       ├── normalizers.test.ts
 │   │       ├── seerr-service.test.ts
 │   │       ├── status.test.ts
@@ -209,6 +212,7 @@ seerr-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
